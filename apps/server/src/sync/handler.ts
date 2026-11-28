@@ -1,6 +1,7 @@
 import type { SyncBrian, SyncSession } from '@brian/sync';
 import { setMount } from '../brian/members';
 import { Brian } from '../brian/router';
+import { log } from '../log';
 import type { Props } from '../props';
 
 /** A personal brian is named by its user id, a shared one by "b_" and its id. */
@@ -32,6 +33,7 @@ export async function syncSession(request: Request, env: Env, props: Props): Pro
 			ticket: `${b.id}.${await env.VAULT.getByName(b.id).issueTicket(props.userId, props.email, props.client || 'Obsidian', b.role)}`
 		}))
 	]);
+	log('info', 'sync.session', { userId: props.userId, client: props.client ?? null, brians: brians.length, only });
 	return Response.json({ username: brian.username, brians } satisfies SyncSession, { headers: { 'Cache-Control': 'no-store' } });
 }
 
@@ -49,6 +51,9 @@ export function syncSocket(request: Request, env: Env): Promise<Response> | Resp
 	const ticket = new URL(request.url).searchParams.get('ticket') ?? '';
 	const dot = ticket.indexOf('.');
 	const name = ticket.slice(0, dot);
-	if (dot < 0 || !BRIAN_NAME.test(name)) return new Response('This sync ticket is invalid or has expired.', { status: 401 });
+	if (dot < 0 || !BRIAN_NAME.test(name)) {
+		log('warn', 'sync.socket.refused', { reason: 'malformed_ticket' });
+		return new Response('This sync ticket is invalid or has expired.', { status: 401 });
+	}
 	return env.VAULT.getByName(name).fetch(request);
 }

@@ -16,6 +16,7 @@ import {
 	type Splice
 } from '@brian/sync';
 import * as Y from 'yjs';
+import { log } from '../log';
 import {
 	checkMarkdown,
 	checkSize,
@@ -964,10 +965,14 @@ export class Vault extends DurableObject<Env> {
 				Date.now()
 			)
 			.toArray()[0];
-		if (!row) return new Response('This sync ticket is invalid or has expired.', { status: 401 });
+		if (!row) {
+			log('warn', 'sync.socket.refused', { brian: this.ctx.id.toString(), reason: 'ticket_unknown_or_expired' });
+			return new Response('This sync ticket is invalid or has expired.', { status: 401 });
+		}
 		const [client, server] = Object.values(new WebSocketPair());
 		this.ctx.acceptWebSocket(server);
 		server.serializeAttachment({ user: row.user_id, email: row.email, source: row.source, role: row.role } satisfies Session);
+		log('info', 'sync.socket.open', { brian: this.ctx.id.toString(), userId: row.user_id, source: row.source, role: row.role, sockets: this.ctx.getWebSockets().length });
 		return new Response(null, { status: 101, webSocket: client });
 	}
 
@@ -977,9 +982,13 @@ export class Vault extends DurableObject<Env> {
 	 */
 	kick(user: string, revoke = false): void {
 		if (revoke) this.sql.exec(`DELETE FROM tickets WHERE user_id = ?`, user);
+		let closed = 0;
 		for (const ws of this.ctx.getWebSockets()) {
-			if ((ws.deserializeAttachment() as Session).user === user) ws.close(4003, 'Your membership changed. Reconnect.');
+			if ((ws.deserializeAttachment() as Session).user !== user) continue;
+			ws.close(4003, 'Your membership changed. Reconnect.');
+			closed++;
 		}
+		log('info', 'sync.kick', { brian: this.ctx.id.toString(), userId: user, revoke, closed });
 	}
 
 	webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
@@ -1005,7 +1014,10 @@ export class Vault extends DurableObject<Env> {
 		} catch (error) {
 			const code: ErrorCode =
 				error instanceof SyncError ? error.code : error instanceof StorageFull ? 'full' : error instanceof VaultError ? 'refused' : 'bad-request';
-			if (!(error instanceof SyncError || error instanceof VaultError)) console.error('sync request failed', error);
+			const session = ws.deserializeAttachment() as Session | null;
+			const fields = { brian: this.ctx.id.toString(), userId: session?.user, source: session?.source, code, message: (error as Error).message };
+			if (!(error instanceof SyncError || error instanceof VaultError)) log('error', 'sync.request.failed', { ...fields, stack: (error as Error).stack });
+			else log('warn', 'sync.request.refused', fields);
 			ws.send(encodeFrame({ t: 'error', ref, code, message: (error as Error).message } satisfies Reply));
 		} finally {
 			this.origin = null;
@@ -1013,6 +1025,8 @@ export class Vault extends DurableObject<Env> {
 	}
 
 	webSocketClose(ws: WebSocket, code: number): void {
+		const session = ws.deserializeAttachment() as Session | null;
+		log('info', 'sync.socket.closed', { brian: this.ctx.id.toString(), userId: session?.user, source: session?.source, code });
 		try {
 			ws.close(code === 1005 ? 1000 : code, 'Closed.');
 		} catch {

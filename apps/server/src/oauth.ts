@@ -1,6 +1,7 @@
 import type { OAuthProviderOptions } from '@cloudflare/workers-oauth-provider';
 import { env } from 'cloudflare:workers';
 import { authHandler } from './auth/handler';
+import { log } from './log';
 import { mcpHandler } from './mcp/handler';
 import { syncSocket } from './sync/handler';
 import { SCOPE } from './props';
@@ -23,6 +24,10 @@ export const oauthOptions: OAuthProviderOptions<Env> = {
 	allowPrivateUseRedirectUris: true,
 	scopesSupported: [SCOPE],
 	requiredScopes: [SCOPE],
+	// Every refusal (an expired or rotated refresh token, an unknown client, …) with the library's reason.
+	onError: ({ status, code, description, internal }) => {
+		log(status >= 500 ? 'error' : 'warn', 'oauth.error', { status, code, description, category: internal?.category, reason: internal?.reason });
+	},
 	resourceMetadata: {
 		resource: `${env.BASE_URL}/mcp`,
 		authorization_servers: [env.BASE_URL]

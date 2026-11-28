@@ -17,6 +17,7 @@ import {
 	type Role,
 	type Visibility
 } from '@brian/shared';
+import { log as logEvent } from '../log';
 
 /**
  * Shared brians and their members. Every function acts as `userId` and checks that user's role
@@ -517,6 +518,7 @@ async function kick(env: Bindings, brianId: string, userId: string): Promise<voi
 export async function closeSync(env: Bindings, userId: string): Promise<void> {
 	const ids = [userId, ...(await membershipsOf(env.DB, userId)).map((b) => b.id)];
 	await Promise.all(ids.map((id) => env.VAULT.getByName(id).kick(userId, true)));
+	logEvent('info', 'sync.closed_for_disconnect', { userId, brians: ids.length });
 }
 
 /**
