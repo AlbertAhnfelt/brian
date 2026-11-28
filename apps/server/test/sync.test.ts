@@ -372,6 +372,22 @@ describe('shared brians', () => {
 		expect(again.status).toBe(401);
 	});
 
+	it("keeps a shared brian's trash out of members' exports, but not the personal trash", async () => {
+		const ann = await person('ann');
+		const bo = await person('bo');
+		const brian = value(await account.createBrian(ann.user.id, 'club', 'private')) as BrianSummary;
+		value(await addMember(ann.user.id, brian.id, bo.name, 'editor'));
+
+		await tool(ann.token, 'write_page', { path: 'brian/club/deleted.md', content: 'deleted by ann' });
+		await tool(ann.token, 'delete_page', { path: 'brian/club/deleted.md' });
+		await tool(bo.token, 'write_page', { path: 'mine.md', content: 'deleted by bo' });
+		await tool(bo.token, 'delete_page', { path: 'mine.md' });
+
+		const trashOf = async (userId: string) => (await account.exportPages(userId)).filter((p) => p.path.includes('.trash/')).map((p) => p.content);
+		expect(await trashOf(ann.user.id)).toEqual([]);
+		expect(await trashOf(bo.user.id)).toEqual(['deleted by bo']);
+	});
+
 	it('tells devices at once when their brians change, so Obsidian looks again', async () => {
 		const ann = await person('ann');
 		const bo = await person('bo');

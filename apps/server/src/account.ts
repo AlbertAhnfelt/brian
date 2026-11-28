@@ -31,11 +31,14 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		await members.closeSync(this.env, userId);
 	}
 
-	/** The personal brian, plus every shared brian the user is in, under brian/<mount>/. */
+	/**
+	 * The personal brian with its trash, plus every shared brian the user is in, under
+	 * brian/<mount>/, without theirs: a shared trash holds pages other members deleted.
+	 */
 	async exportPages(userId: string): Promise<ExportedPage[]> {
 		const pages = await this.env.VAULT.getByName(userId).exportAll();
 		for (const brian of await members.membershipsOf(this.env.DB, userId)) {
-			const shared = await this.env.VAULT.getByName(brian.id).exportAll();
+			const shared = await this.env.VAULT.getByName(brian.id).exportAll(false);
 			pages.push(...shared.map((page) => ({ ...page, path: `brian/${brian.mount}/${page.path}` })));
 		}
 		return pages;

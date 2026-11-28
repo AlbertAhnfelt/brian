@@ -725,17 +725,17 @@ export class Vault extends DurableObject<Env> {
 		});
 	}
 
-	/** Every page, plus the trash under `.trash/<deleted at>/<path>`, for export. */
-	exportAll(): ExportedPage[] {
-		const trash = this.sql
-			.exec<{ path: string; content: string; deleted_at: number }>(`SELECT path, content, deleted_at FROM trash ORDER BY id`)
-			.toArray()
-			.map((row) => ({
-				path: `.trash/${new Date(row.deleted_at).toISOString().replace(/:/g, '-')}/${row.path}`,
-				content: row.content,
-				etag: '',
-				updatedAt: row.deleted_at
-			}));
+	/** Every page, plus (with `withTrash`) the trash under `.trash/<deleted at>/<path>`, for export. */
+	exportAll(withTrash = true): ExportedPage[] {
+		const rows = withTrash
+			? this.sql.exec<{ path: string; content: string; deleted_at: number }>(`SELECT path, content, deleted_at FROM trash ORDER BY id`).toArray()
+			: [];
+		const trash = rows.map((row) => ({
+			path: `.trash/${new Date(row.deleted_at).toISOString().replace(/:/g, '-')}/${row.path}`,
+			content: row.content,
+			etag: '',
+			updatedAt: row.deleted_at
+		}));
 		const pages = this.sql
 			.exec<PageRow>(`SELECT id, path, content, etag, updated_at FROM pages ORDER BY path`)
 			.toArray()
