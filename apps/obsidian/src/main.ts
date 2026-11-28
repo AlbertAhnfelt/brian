@@ -4,6 +4,7 @@ import { App, Notice, Plugin, PluginSettingTab, requestUrl, Setting, TAbstractFi
 import { finishSignIn, refresh, register, SignedOut, startSignIn, type PendingSignIn, type Tokens } from './auth';
 import { VaultFiles } from './files';
 import { cannotInstall, otherSyncTool } from './guards';
+import { format, PluginLog, type LogFn } from './log';
 import { IdbStore } from './store';
 
 interface Settings {
@@ -66,8 +67,14 @@ export default class BrianPlugin extends Plugin {
 	/** Refusals already shown as a notice. */
 	private told = new Set<string>();
 	private lastSync = 0;
+	logbook!: PluginLog;
+	log: LogFn = () => undefined;
 
 	async onload(): Promise<void> {
+		this.logbook = new PluginLog(this.app.vault.adapter, `${this.manifest.dir}/log.jsonl`);
+		await this.logbook.load();
+		this.log = this.logbook.write;
+		this.log('info', 'plugin.load', { version: this.manifest.version });
 		this.settings = { ...DEFAULTS, ...((await this.loadData()) as Partial<Settings> | null) };
 		this.settings.roots ??= {};
 		if (!this.settings.installId) {
@@ -105,7 +112,9 @@ export default class BrianPlugin extends Plugin {
 	}
 
 	async onunload(): Promise<void> {
+		this.log('info', 'plugin.unload');
 		await this.stopAll();
+		await this.logbook.save();
 	}
 
 	async saveSettings(): Promise<void> {
@@ -121,7 +130,9 @@ export default class BrianPlugin extends Plugin {
 			this.settings.pending = pending;
 			await this.saveSettings();
 			window.open(url);
+			this.log('info', 'signin.started', { server: this.settings.server });
 		} catch (error) {
+			this.log('error', 'signin.start_failed', { reason: (error as Error).message });
 			new Notice(`Brian: ${(error as Error).message}`);
 		}
 	}
@@ -133,15 +144,18 @@ export default class BrianPlugin extends Plugin {
 			this.settings.tokens = await finishSignIn(this.settings.server, pending, params);
 			this.settings.pending = null;
 			await this.saveSettings();
+			this.log('info', 'signin.done');
 			new Notice('Brian: signed in.');
 			await this.restart();
 		} catch (error) {
+			this.log('error', 'signin.failed', { reason: (error as Error).message });
 			new Notice(`Brian: ${(error as Error).message}`);
 		}
 	}
 
 	/** Stops syncing and forgets this device's sync state; the notes stay. Signing back in merges again. */
 	async signOut(reason?: string): Promise<void> {
+		this.log(reason ? 'warn' : 'info', 'signout', { reason: reason ?? 'user' });
 		const keys = new Set([...this.running.keys(), 'personal', ...Object.keys(this.settings.roots)]);
 		await this.stopAll();
 		for (const key of keys) await IdbStore.destroy(this.storeName(key));
@@ -236,6 +250,7 @@ export default class BrianPlugin extends Plugin {
 			try {
 				session = await this.signedIn(() => this.session());
 			} catch (error) {
+				this.log('warn', 'session.failed', { reason: (error as Error).message });
 				this.problem = `Can't reach Brian (${(error as Error).message}). Trying again in a few minutes, or use Sync now.`;
 				return;
 			}
@@ -250,6 +265,7 @@ export default class BrianPlugin extends Plugin {
 				this.settings.account = session.username;
 				await this.saveSettings();
 			}
+			this.log('info', 'sync.start', { brians: session.brians.length });
 			// Before anything starts, so the personal brian never takes a shared brian's files as its own.
 			await this.prepareFolders(session);
 			for (const brian of session.brians) await this.run(brian);
@@ -272,6 +288,7 @@ export default class BrianPlugin extends Plugin {
 			store: new IdbStore(this.storeName(key)),
 			connect: this.connector(key, brian),
 			readOnly: brian.role === 'viewer',
+			log: (level, event, fields) => this.log(level, event, { brian: key, ...fields }),
 			onStatus: (status) => {
 				// Once per spell of being full, not on every retry.
 				if (status.full && !running.status.full) new Notice(`Brian: ${status.full} Your changes are kept and will sync once there's room.`, 0);
@@ -305,6 +322,7 @@ export default class BrianPlugin extends Plugin {
 			});
 			ws.onmessage = (event) => message(new Uint8Array(event.data as ArrayBuffer));
 			ws.onclose = (event) => {
+				this.log(event.code === 1000 ? 'info' : 'warn', 'socket.closed', { brian: key, code: event.code, reason: event.reason });
 				close(event.code);
 				if (event.code === 4003) void this.reconcile(); // Membership changed.
 			};
@@ -327,6 +345,7 @@ export default class BrianPlugin extends Plugin {
 			const now = session.brians.find((b) => keyOf(b) === key);
 			const moved = now?.id && now.mount !== this.settings.roots[now.id];
 			if (now && now.role === running.brian.role && !moved) continue;
+			this.log('info', 'reconcile.restart', { brian: key, left: !now, role: now?.role, moved: !!moved });
 			await running.engine.stop();
 			this.running.delete(key);
 		}
@@ -399,6 +418,7 @@ export default class BrianPlugin extends Plugin {
 
 	/** No longer a member: stop, forget, and move the folder to the trash (recoverable there). */
 	private async leave(id: string): Promise<void> {
+		this.log('info', 'brian.left', { brian: id, mount: this.settings.roots[id] });
 		const running = this.running.get(id);
 		if (running) {
 			await running.engine.stop();
@@ -481,6 +501,7 @@ export default class BrianPlugin extends Plugin {
 				}
 				refusal = String(response?.json?.error ?? "Brian couldn't be reached to rename it.");
 			}
+			this.log('warn', 'brian.folder_rename_refused', { brian: id, to, reason: refusal });
 			new Notice(`Brian: ${running.brian.name}'s folder was put back. ${refusal}`, 15_000);
 			await this.moveFolder(folderOf(to), `brian/${agreed}`);
 		} finally {
@@ -494,6 +515,7 @@ export default class BrianPlugin extends Plugin {
 	 */
 	private async rootDeleted(running: Running): Promise<void> {
 		const id = running.brian.id!;
+		this.log('warn', 'brian.folder_deleted', { brian: id, root: running.files.root });
 		await running.engine.stop();
 		if (this.running.get(id) === running) this.running.delete(id);
 		await IdbStore.destroy(this.storeName(id));
@@ -709,6 +731,28 @@ class BrianSettingTab extends PluginSettingTab {
 		notes.createEl('li', {
 			text: 'Everything Brian adds lives in the brian/ folder. Shared brians are folders inside it: you can rename them, and deleting one only removes it here.'
 		});
+
+		new Setting(containerEl).setName('Log').setHeading();
+		new Setting(containerEl)
+			.setName('What Brian did on this device')
+			.setDesc('Sign-ins, connections, merges and anything that went wrong, with the reason. Copy it into a bug report; it never holds note text.')
+			.addButton((button) =>
+				button.setButtonText('Copy log').onClick(async () => {
+					await navigator.clipboard.writeText(plugin.logbook.text());
+					new Notice('Brian: log copied.');
+				})
+			)
+			.addButton((button) =>
+				button.setButtonText('Clear').onClick(async () => {
+					await plugin.logbook.clear();
+					this.display();
+				})
+			);
+		const recent = containerEl.createEl('pre', { cls: 'brian-log' });
+		recent.style.maxHeight = '200px';
+		recent.style.overflow = 'auto';
+		recent.style.fontSize = 'var(--font-smallest)';
+		recent.setText(plugin.logbook.recent(30).map(format).join('\n') || 'Nothing yet.');
 
 		new Setting(containerEl)
 			.setName('Server')

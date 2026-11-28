@@ -90,6 +90,8 @@ export interface SyncOptions {
 	busyRetryMs?: number;
 	/** How long to wait before trying again while the brian is full, in ms. */
 	fullRetryMs?: number;
+	/** Where the engine says what it did and why. Paths and reasons only, never page text. */
+	log?: (level: 'info' | 'warn' | 'error', event: string, fields?: Record<string, unknown>) => void;
 }
 
 interface Page {
@@ -168,6 +170,10 @@ export class BrianSync {
 
 	constructor(private options: SyncOptions) {}
 
+	private log(level: 'info' | 'warn' | 'error', event: string, fields?: Record<string, unknown>): void {
+		this.options.log?.(level, event, fields);
+	}
+
 	/** Loads saved state, looks for changes made while the app was closed, and starts syncing. */
 	async start(): Promise<void> {
 		const saved = await this.options.store.load();
@@ -185,6 +191,7 @@ export class BrianSync {
 			if (page.dirty || page.unsent || page.moved) this.pending.add(page.id);
 		}
 		for (const t of saved.tombstones) this.tombstones.set(t.id, t.seen);
+		this.log('info', 'engine.start', { pages: this.pages.size, pending: this.pending.size, tombstones: this.tombstones.size, cursor: this.cursor });
 		await this.exclusive(() => this.scan());
 		this.busyTimer = setInterval(() => void this.exclusive(() => this.writeHeld()), this.options.busyRetryMs ?? 1000);
 		void this.run();
@@ -367,6 +374,7 @@ export class BrianSync {
 			}
 		}
 		for (const path of unknown.keys()) this.candidates.set(foldPath(path), path);
+		if (unknown.size) this.log('info', 'scan.unknown_files', { count: unknown.size });
 	}
 
 	/** Drops a page locally; `tombstone` also deletes it on the server when next connected. */
@@ -450,6 +458,7 @@ export class BrianSync {
 			const disk = await this.options.files.read(candidate);
 			if (disk !== null && normalizeText(disk) === text) return; // The same page: adopt it.
 			const aside = await this.freeLocalPath(candidate);
+			this.log('warn', 'conflict.moved_aside', { path: candidate, aside });
 			await this.options.files.rename(candidate, aside);
 			this.candidates.set(foldPath(aside), aside);
 			return;
@@ -458,6 +467,7 @@ export class BrianSync {
 		if (other && other.id !== self) {
 			// Two pages had the same name; the server has settled it, so this one steps aside.
 			const aside = await this.freeLocalPath(other.path);
+			this.log('warn', 'conflict.same_name', { path: other.path, aside });
 			await this.options.files.rename(other.path, aside);
 			this.repath(other, aside);
 			other.moved = true;
@@ -506,8 +516,10 @@ export class BrianSync {
 					message: (frame) => {
 						if (current()) this.receive(frame);
 					},
-					close: () => {
-						if (current()) this.disconnected();
+					close: (code) => {
+						if (!current()) return;
+						this.log(code === 1000 ? 'info' : 'warn', 'engine.closed', { code });
+						this.disconnected();
 					}
 				});
 				if (!current()) {
@@ -523,9 +535,11 @@ export class BrianSync {
 					await this.flush();
 				});
 				this.setState('synced');
+				this.log('info', 'engine.synced', { pages: this.pages.size, cursor: this.cursor });
 				await closed;
-			} catch {
+			} catch (error) {
 				// Offline, a bad ticket, or the connection dropped mid-sync: try again shortly.
+				if (!this.stopped) this.log('warn', 'engine.connection_failed', { attempt, reason: (error as Error).message });
 			}
 			this.disconnected();
 			if (this.stopped) break;
@@ -639,6 +653,8 @@ export class BrianSync {
 			since = header.cursor as number;
 			more = header.more === true;
 		}
+		if (reset) this.log('warn', 'catchup.feed_reset', {});
+		if (latest.size) this.log('info', 'catchup.changes', { from: this.cursor, to: since, pages: latest.size });
 		for (const entry of latest.values()) if (entry.deleted) await this.applyGone(entry.id);
 		await this.pullNow([...latest.values()].filter((e) => !e.deleted).map((e) => e.id));
 		if (reset) {
@@ -702,6 +718,7 @@ export class BrianSync {
 			} catch (error) {
 				if (!(error instanceof RequestError) || error.code === 'disconnected') throw error;
 				// 'changed': the page has edits this device never saw, so it stays. Fetch it back.
+				this.log('info', 'delete.kept', { id, code: error.code, reason: error.message });
 				if (error.code === 'changed') {
 					this.tombstones.delete(id);
 					await this.pullNow([id]);
@@ -722,6 +739,7 @@ export class BrianSync {
 				this.pending.delete(id);
 			} catch (error) {
 				if (!(error instanceof RequestError) || error.code === 'disconnected') throw error;
+				this.log('warn', 'page.refused', { path: page.path, code: error.code, reason: error.message });
 				if (error.code === 'full') {
 					// Out of storage: everything still pending waits, and is tried again later.
 					this.full = error.message;
