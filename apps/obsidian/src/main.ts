@@ -20,6 +20,11 @@ interface Settings {
 	account: string | null;
 	/** Shared brian id → the folder under brian/ it lives in on this device, as last agreed with Brian. */
 	roots: Record<string, string>;
+	/**
+	 * Brian key → when this device last had everything synced with it. Kept when the sync state is
+	 * forgotten, so the next sign-in can still tell which side changed a page (see BrianSync).
+	 */
+	syncedAt: Record<string, number>;
 }
 
 const DEFAULTS: Settings = {
@@ -30,8 +35,12 @@ const DEFAULTS: Settings = {
 	installId: '',
 	installed: false,
 	account: null,
-	roots: {}
+	roots: {},
+	syncedAt: {}
 };
+
+/** How often, at most, the last-synced times are written to disk. */
+const SYNCED_SAVE_MS = 60_000;
 
 const PAUSED = "Signed out, so your notes aren't syncing. Your changes are kept on this device and sync when you sign in again.";
 /** How often, at most, to remind about being signed out while notes are edited. */
@@ -83,6 +92,7 @@ export default class BrianPlugin extends Plugin {
 		this.log('info', 'plugin.load', { version: this.manifest.version });
 		this.settings = { ...DEFAULTS, ...((await this.loadData()) as Partial<Settings> | null) };
 		this.settings.roots ??= {};
+		this.settings.syncedAt ??= {};
 		if (!this.settings.installId) {
 			this.settings.installId = crypto.randomUUID();
 			await this.saveSettings();
@@ -120,6 +130,7 @@ export default class BrianPlugin extends Plugin {
 	async onunload(): Promise<void> {
 		this.log('info', 'plugin.unload');
 		await this.stopAll();
+		await this.saveSettings();
 		await this.logbook.save();
 	}
 
@@ -326,6 +337,7 @@ export default class BrianPlugin extends Plugin {
 			if (this.settings.installed && this.settings.account && session.username !== this.settings.account) {
 				// Signed back in as someone else: what this device knew belongs to the other account.
 				this.log('warn', 'account.changed', { from: this.settings.account, to: session.username });
+				this.settings.syncedAt = {}; // Times against the other account's pages mean nothing here.
 				await this.forgetSyncState();
 			}
 			// Signing back in as the same person isn't a new install: the vault already is their Brian.
@@ -362,6 +374,12 @@ export default class BrianPlugin extends Plugin {
 			connect: this.connector(key, brian),
 			readOnly: brian.role === 'viewer',
 			log: (level, event, fields) => this.log(level, event, { brian: key, ...fields }),
+			syncedAt: this.settings.syncedAt[key] ?? null,
+			onSynced: (at) => {
+				const before = this.settings.syncedAt[key] ?? 0;
+				this.settings.syncedAt[key] = at;
+				if (at - before > SYNCED_SAVE_MS) void this.saveSettings();
+			},
 			onStatus: (status) => {
 				// Once per spell of being full, not on every retry.
 				if (status.full && !running.status.full) new Notice(`Brian: ${status.full} Your changes are kept and will sync once there's room.`, 0);
@@ -499,6 +517,7 @@ export default class BrianPlugin extends Plugin {
 		}
 		const mount = this.settings.roots[id];
 		delete this.settings.roots[id];
+		delete this.settings.syncedAt[id];
 		await this.saveSettings();
 		await IdbStore.destroy(this.storeName(id));
 		if (!mount) return;

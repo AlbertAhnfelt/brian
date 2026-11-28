@@ -78,6 +78,10 @@ export class VaultFiles implements LocalFiles {
 		if (file) await this.app.fileManager.trashFile(file);
 	}
 
+	async modified(path: string): Promise<number | null> {
+		return this.file(path)?.stat.mtime ?? null;
+	}
+
 	busy(path: string): boolean {
 		const last = this.typing.get(this.full(path));
 		return last !== undefined && Date.now() - last < TYPING_MS;
