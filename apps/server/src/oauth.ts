@@ -6,7 +6,16 @@ import { mcpHandler } from './mcp/handler';
 import { syncSocket } from './sync/handler';
 import { SCOPE } from './props';
 
+/** A sign-in lasts until it goes this long unused (or the user disconnects the app). */
+export const IDLE_SIGN_IN_S = 90 * 24 * 60 * 60;
+
 export const oauthOptions: OAuthProviderOptions<Env> = {
+	// No fixed lifetime (the library's default is 30 days from sign-in, however much it's used):
+	// each refresh pushes the expiry IDLE_SIGN_IN_S ahead instead, so a device in use stays signed in.
+	refreshTokenTTL: undefined,
+	refreshTokenIdleTTL: IDLE_SIGN_IN_S,
+	// Registered apps (the Obsidian plugin, Claude, …) never expire: their grants would fail with them.
+	clientRegistrationTTL: undefined,
 	apiRoute: '/mcp',
 	apiHandler: mcpHandler,
 	defaultHandler: {

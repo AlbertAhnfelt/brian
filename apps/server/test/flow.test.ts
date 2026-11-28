@@ -1,6 +1,7 @@
 import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { authorizeUrl, call, connect, consentHandle, Jar, ORIGIN, registerClient, signedInUser, tool } from './helpers';
+import { IDLE_SIGN_IN_S } from '../src/oauth';
+import { authorizeUrl, call, connect, connectTokens, consentHandle, Jar, ORIGIN, registerClient, signedInUser, tool } from './helpers';
 
 describe('discovery', () => {
 	it('challenges unauthenticated MCP requests with the resource metadata', async () => {
@@ -112,6 +113,40 @@ describe('MCP', () => {
 		const token = await connect((await signedInUser('errors@example.com')).jar);
 		const result = await tool(token, 'write_page', { path: '../escape.md', content: 'x' });
 		expect(result).toEqual({ isError: true, text: expect.stringContaining('".."') });
+	});
+});
+
+describe('staying signed in', () => {
+	const refresh = (clientId: string, refreshToken: string) =>
+		call('/oauth/token', {
+			method: 'POST',
+			body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: clientId, resource: `${ORIGIN}/mcp` })
+		});
+	const grantOf = async (userId: string) => {
+		const { keys } = await env.OAUTH_KV.list({ prefix: `grant:${userId}:` });
+		return (await env.OAUTH_KV.get(keys[0].name, 'json')) as { expiresAt?: number };
+	};
+
+	it('has no fixed end: each refresh moves the expiry 90 days ahead', async () => {
+		const { user, jar } = await signedInUser('stays@example.com');
+		const first = await connectTokens(jar);
+		const before = Math.floor(Date.now() / 1000);
+		const response = await refresh(first.clientId, first.refresh_token);
+		expect(response.status).toBe(200);
+		const fresh = (await response.json()) as { refresh_token: string };
+		expect(fresh.refresh_token).not.toBe(first.refresh_token);
+		const { expiresAt } = await grantOf(user.id);
+		expect(expiresAt).toBeGreaterThanOrEqual(before + IDLE_SIGN_IN_S);
+		expect(expiresAt).toBeLessThanOrEqual(before + IDLE_SIGN_IN_S + 60);
+	});
+
+	it('still takes the refresh token before the newest, once', async () => {
+		const { jar } = await signedInUser('previous@example.com');
+		const first = await connectTokens(jar);
+		expect((await refresh(first.clientId, first.refresh_token)).status).toBe(200);
+		// The answer to the first refresh was lost: the device tries its old token again.
+		const retry = await refresh(first.clientId, first.refresh_token);
+		expect(retry.status).toBe(200);
 	});
 });
 
