@@ -33,6 +33,10 @@ const DEFAULTS: Settings = {
 	roots: {}
 };
 
+const PAUSED = "Signed out, so your notes aren't syncing. Your changes are kept on this device and sync when you sign in again.";
+/** How often, at most, to remind about being signed out while notes are edited. */
+const REMIND_MS = 30 * 60 * 1000;
+
 /** How often to look for brians joined or left elsewhere (the website, another device). */
 const RECONCILE_MS = 5 * 60 * 1000;
 /** How long a file delete in a shared brian waits, to tell it apart from the whole folder going. */
@@ -155,19 +159,57 @@ export default class BrianPlugin extends Plugin {
 		}
 	}
 
-	/** Stops syncing and forgets this device's sync state; the notes stay. Signing back in merges again. */
-	async signOut(reason?: string): Promise<void> {
-		this.log(reason ? 'warn' : 'info', 'signout', { reason: reason ?? 'user' });
-		const keys = new Set([...this.running.keys(), 'personal', ...Object.keys(this.settings.roots)]);
+	/** The user signed out: stops syncing and forgets this device's sync state; the notes stay. */
+	async signOut(): Promise<void> {
+		this.log('info', 'signout', { reason: 'user' });
 		await this.stopAll();
-		for (const key of keys) await IdbStore.destroy(this.storeName(key));
+		await this.forgetSyncState();
 		this.settings.tokens = null;
+		await this.saveSettings();
+		this.problem = null;
+		this.render();
+	}
+
+	/** Forgets which file is which page: the next sign-in matches the files against Brian's pages again. */
+	private async forgetSyncState(): Promise<void> {
+		const keys = new Set([...this.running.keys(), 'personal', ...Object.keys(this.settings.roots)]);
+		for (const key of keys) await IdbStore.destroy(this.storeName(key));
 		this.settings.installed = false;
 		this.settings.roots = {};
 		await this.saveSettings();
-		this.problem = reason ?? null;
-		if (reason) new Notice(`Brian: ${reason}`, 15_000);
+	}
+
+	/**
+	 * Brian no longer takes this device's sign-in. Unlike signing out, everything this device knows
+	 * stays: after signing back in, edits made meanwhile sync like any offline edit, with no copies.
+	 * Said loudly, because edits that quietly go nowhere are the worst outcome.
+	 */
+	private async pause(reason: string): Promise<void> {
+		this.log('error', 'signin.lost', { reason });
+		await this.stopAll();
+		this.settings.tokens = null;
+		await this.saveSettings();
+		this.problem = PAUSED;
+		this.remind(true);
 		this.render();
+	}
+
+	private lastReminder = 0;
+
+	/** A notice that stays until dismissed, with a button to sign in. At most every half hour unless `now`. */
+	private remind(now = false): void {
+		if (!now && Date.now() - this.lastReminder < REMIND_MS) return;
+		this.lastReminder = Date.now();
+		const fragment = document.createDocumentFragment();
+		fragment.createDiv({ text: `Brian: ${PAUSED}` });
+		const button = fragment.createEl('button', { text: 'Sign in' });
+		button.style.marginTop = '8px';
+		button.onclick = () => void this.signIn();
+		new Notice(fragment, 0);
+	}
+
+	private get paused(): boolean {
+		return !this.settings.tokens && this.settings.installed;
 	}
 
 	/**
@@ -242,7 +284,7 @@ export default class BrianPlugin extends Plugin {
 			return await fn();
 		} catch (error) {
 			if (!(error instanceof SignedOut)) throw error;
-			if (this.settings.tokens) await this.signOut('Signed out: sign in again in the Brian settings to keep syncing.');
+			if (this.settings.tokens) await this.pause(error.reason);
 			return null;
 		}
 	}
@@ -266,7 +308,7 @@ export default class BrianPlugin extends Plugin {
 		if (this.starting || this.running.size) return;
 		this.starting = true;
 		try {
-			this.problem = this.settings.tokens ? otherSyncTool(this.app) : 'Sign in to start syncing.';
+			this.problem = this.settings.tokens ? otherSyncTool(this.app) : this.paused ? PAUSED : 'Sign in to start syncing.';
 			if (this.problem) {
 				// Say why out loud: a sync that silently doesn't run looks like a broken one.
 				if (this.settings.tokens) new Notice(`Brian isn't syncing. ${this.problem}`, 15_000);
@@ -281,6 +323,11 @@ export default class BrianPlugin extends Plugin {
 				return;
 			}
 			if (!session) return;
+			if (this.settings.installed && this.settings.account && session.username !== this.settings.account) {
+				// Signed back in as someone else: what this device knew belongs to the other account.
+				this.log('warn', 'account.changed', { from: this.settings.account, to: session.username });
+				await this.forgetSyncState();
+			}
 			// Signing back in as the same person isn't a new install: the vault already is their Brian.
 			if (!this.settings.installed && session.username !== this.settings.account) {
 				this.problem = cannotInstall(this.app, LIMITS.pagesPerBrian);
@@ -578,6 +625,7 @@ export default class BrianPlugin extends Plugin {
 
 	private changed(file: TAbstractFile): void {
 		if (!(file instanceof TFile)) return;
+		if (this.paused && file.extension === 'md') this.remind(); // Edits are waiting: say so again.
 		const owner = this.owner(file.path);
 		if (owner) void owner.running.engine.fileChanged(owner.path).then(() => owner.running.engine.fileIdle());
 	}
@@ -664,6 +712,7 @@ export default class BrianPlugin extends Plugin {
 
 	/** One line for the status bar. */
 	summary(): string {
+		if (this.paused) return '⚠ Brian: signed out, not syncing';
 		if (this.problem) return 'Brian: not syncing';
 		const states = [...this.running.values()].map((r) => r.status.state);
 		const problems = [...this.running.values()].reduce((n, r) => n + r.status.problems.length, 0);
@@ -684,6 +733,7 @@ export default class BrianPlugin extends Plugin {
 
 	render(): void {
 		this.statusBar?.setText(this.summary());
+		if (this.statusBar) this.statusBar.style.color = this.paused ? 'var(--text-error)' : '';
 	}
 
 	private openSettings(): void {
