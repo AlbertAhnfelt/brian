@@ -74,8 +74,14 @@ export type Reply =
 	| { t: 'page'; id: string; path: string; seq: number }
 	| { t: 'gone'; id: string; seq: number };
 
-/** In a `pull` answer, in order; `update` is the payload index, `missing` means deleted or unknown. */
-export type PulledPage = { id: string; path: string; seq: number; update: number } | { id: string; missing: true } | { id: string; later: true };
+/**
+ * In a `pull` answer, in order; `update` is the payload index, `missing` means deleted or unknown.
+ * `updatedAt` (ms, the server's clock) is when the page last changed; older servers leave it out.
+ */
+export type PulledPage =
+	| { id: string; path: string; seq: number; update: number; updatedAt?: number }
+	| { id: string; missing: true }
+	| { id: string; later: true };
 
 export type ErrorCode =
 	/** The request was malformed. */

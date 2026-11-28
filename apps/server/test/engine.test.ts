@@ -9,6 +9,8 @@ import { addMember, call, connect as oauthConnect, signedInUser, tool } from './
 class Files implements LocalFiles {
 	files = new Map<string, string>();
 	typing = new Set<string>();
+	/** When each file last changed; files set directly in a test count as changed now. */
+	mtimes = new Map<string, number>();
 	async list() {
 		return [...this.files.keys()];
 	}
@@ -17,18 +19,25 @@ class Files implements LocalFiles {
 	}
 	async write(path: string, text: string) {
 		this.files.set(path, text);
+		this.mtimes.set(path, Date.now());
 	}
 	async rename(from: string, to: string) {
 		const text = this.files.get(from);
 		if (text === undefined) return;
 		this.files.delete(from);
 		this.files.set(to, text);
+		this.mtimes.set(to, this.mtimes.get(from) ?? Date.now());
+		this.mtimes.delete(from);
 	}
 	async remove(path: string) {
 		this.files.delete(path);
+		this.mtimes.delete(path);
 	}
 	busy(path: string) {
 		return this.typing.has(path);
+	}
+	async modified(path: string) {
+		return this.files.has(path) ? (this.mtimes.get(path) ?? Date.now()) : null;
 	}
 }
 
@@ -88,6 +97,10 @@ class Device {
 	store = new Store();
 	engine: BrianSync | null = null;
 	retry = [50];
+	/** Kept outside the store, like the plugin's settings: survives `store` being replaced. */
+	syncedAt: number | null = null;
+	/** What the engine logged, by event name. */
+	events: string[] = [];
 	/** Wraps the connector, e.g. to hold back frames. */
 	wrap = (connect: Connect): Connect => connect;
 	constructor(
@@ -102,7 +115,11 @@ class Device {
 			connect: this.wrap(connector(this.token, this.brian)),
 			readOnly: this.readOnly,
 			retryDelays: this.retry,
-			busyRetryMs: 20
+			busyRetryMs: 20,
+			syncedAt: this.syncedAt,
+			onSynced: (at) => (this.syncedAt = at),
+			clockSkewMs: 0,
+			log: (_level, event) => this.events.push(event)
 		});
 		await this.engine.start();
 	}
@@ -113,6 +130,7 @@ class Device {
 	/** Saves a file as Obsidian would, and tells the engine. */
 	async save(path: string, text: string) {
 		this.files.files.set(path, text);
+		this.files.mtimes.set(path, Date.now());
 		await this.engine?.fileChanged(path);
 	}
 }
@@ -260,25 +278,98 @@ describe('the sync engine, with devices against the real server', () => {
 		expect(await read(token, 'shared.md')).toBe('v2 from b');
 	});
 
-	it('installs into a vault with notes: same text is adopted, different text kept as "name 2"', async () => {
+	it('installs into a vault with notes: same text is adopted, different text merged into one page', async () => {
 		const token = await user('ann');
 		await tool(token, 'write_page', { path: 'same.md', content: 'identical' });
-		await tool(token, 'write_page', { path: 'differ.md', content: 'server version' });
+		await tool(token, 'write_page', { path: 'differ.md', content: 'shared line\nserver line\n' });
 		const fresh = new Device(token);
 		fresh.files.files.set('same.md', 'identical');
-		fresh.files.files.set('differ.md', 'local version');
+		fresh.files.files.set('differ.md', 'shared line\nlocal line\n');
 		fresh.files.files.set('only-local.md', 'mine');
 		await fresh.start();
 		await quiet(fresh);
 		await quiet(fresh);
 		expect(Object.fromEntries(fresh.files.files)).toMatchObject({
 			'same.md': 'identical',
-			'differ.md': 'server version',
-			'differ 2.md': 'local version',
+			'differ.md': 'shared line\nserver line\nlocal line\n',
 			'only-local.md': 'mine'
 		});
+		expect(await read(token, 'differ.md')).toBe('shared line\nserver line\nlocal line\n');
 		const listed = (await tool(token, 'list', { prefix: '' })).text.split('\n').filter((l) => l.endsWith('.md') && l !== 'BRIAN.md').sort();
-		expect(listed).toEqual(['differ 2.md', 'differ.md', 'only-local.md', 'same.md']);
+		expect(listed).toEqual(['differ.md', 'only-local.md', 'same.md']);
+	});
+
+	describe('after losing what the device knew (a new store)', () => {
+		/** A device that synced `page.md`, then stopped and lost its store, as signing out used to do. */
+		async function forgetful(text: string) {
+			const token = await user('ann');
+			const device = new Device(token);
+			await device.start();
+			await device.save('page.md', text);
+			await quiet(device);
+			await device.stop();
+			device.store = new Store();
+			await new Promise((r) => setTimeout(r, 5));
+			return { token, device };
+		}
+		const listed = async (token: string) => (await tool(token, 'list', { prefix: '' })).text.split('\n').filter((l) => l.endsWith('.md') && l !== 'BRIAN.md');
+
+		it("keeps the device's edit when only the device changed the page", async () => {
+			const { token, device } = await forgetful('first\n');
+			device.files.files.set('page.md', 'first\nedited offline\n');
+			device.files.mtimes.set('page.md', Date.now());
+			await device.start();
+			await quiet(device);
+			await quiet(device);
+			expect(device.events).toContain('conflict.device_wins');
+			expect(device.files.files.get('page.md')).toBe('first\nedited offline\n');
+			expect(await read(token, 'page.md')).toBe('first\nedited offline\n');
+			expect(await listed(token)).toEqual(['page.md']);
+		});
+
+		it("takes Brian's version when only Brian changed the page", async () => {
+			const { token, device } = await forgetful('first\n');
+			expect((await tool(token, 'edit_page', { path: 'page.md', old_string: 'first\n', new_string: 'rewritten by an agent\n' })).isError).toBe(false);
+			await device.start();
+			await quiet(device);
+			await quiet(device);
+			expect(device.events).toContain('conflict.brian_wins');
+			expect(device.files.files.get('page.md')).toBe('rewritten by an agent\n');
+			expect(await read(token, 'page.md')).toBe('rewritten by an agent\n');
+			expect(notes(device)).toEqual(['page.md']);
+		});
+
+		it('merges when both changed, keeping every line of both', async () => {
+			const { token, device } = await forgetful('top\nbottom\n');
+			expect((await tool(token, 'edit_page', { path: 'page.md', old_string: 'top\n', new_string: 'top\nfrom an agent\n' })).isError).toBe(false);
+			device.files.files.set('page.md', 'top\nbottom\nfrom the device\n');
+			device.files.mtimes.set('page.md', Date.now());
+			await device.start();
+			await quiet(device);
+			await quiet(device);
+			expect(device.events).toContain('conflict.merged');
+			const merged = 'top\nfrom an agent\nbottom\nfrom the device\n';
+			expect(device.files.files.get('page.md')).toBe(merged);
+			expect(await read(token, 'page.md')).toBe(merged);
+			expect(notes(device)).toEqual(['page.md']);
+		});
+	});
+
+	it('merges edits made while signed out into the same page, when the device kept its state', async () => {
+		const token = await user('ann');
+		const device = new Device(token);
+		await device.start();
+		await device.save('todo.md', '- milk\n- bread\n');
+		await quiet(device);
+		await device.stop();
+		device.files.files.set('todo.md', '- milk\n- bread\n- eggs\n');
+		expect((await tool(token, 'edit_page', { path: 'todo.md', old_string: '- milk\n', new_string: '- oat milk\n' })).isError).toBe(false);
+		await device.start();
+		await quiet(device);
+		await quiet(device);
+		expect(device.files.files.get('todo.md')).toBe('- oat milk\n- bread\n- eggs\n');
+		expect(await read(token, 'todo.md')).toBe('- oat milk\n- bread\n- eggs\n');
+		expect(notes(device)).toEqual(['todo.md']);
 	});
 
 	it('names the second of two offline creates with the same path "name 2" everywhere', async () => {

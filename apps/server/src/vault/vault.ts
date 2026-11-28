@@ -1139,7 +1139,9 @@ export class Vault extends DurableObject<Env> {
 		const updates: Uint8Array[] = [];
 		let bytes = 0;
 		ids.forEach((id: string, i) => {
-			const row = this.sql.exec<{ path: string; seq: number }>(`SELECT path, seq FROM pages WHERE id = ?`, id).toArray()[0];
+			const row = this.sql
+				.exec<{ path: string; seq: number; updated_at: number }>(`SELECT path, seq, updated_at FROM pages WHERE id = ?`, id)
+				.toArray()[0];
 			if (!row) return pages.push({ id, missing: true });
 			if (bytes > PULL_BYTES) return pages.push({ id, later: true });
 			let update: Uint8Array;
@@ -1149,7 +1151,7 @@ export class Vault extends DurableObject<Env> {
 				throw new SyncError('bad-request', `The state vector for ${id} is malformed.`);
 			}
 			bytes += update.length;
-			pages.push({ id, path: row.path, seq: row.seq, update: updates.length });
+			pages.push({ id, path: row.path, seq: row.seq, update: updates.length, updatedAt: row.updated_at });
 			updates.push(update);
 		});
 		return [{ pages }, updates];

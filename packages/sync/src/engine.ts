@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { foldPath, normalizeText, numbered } from './paths';
 import { decodeFrame, encodeFrame, MAX_PULL, type ErrorCode, type FeedEntry, type PulledPage } from './protocol';
-import { setText, TEXT } from './text';
+import { mergeTexts, setText, TEXT } from './text';
 
 /**
  * The files of one brian on this device, with paths relative to the brian's folder ("notes/a.md").
@@ -18,6 +18,8 @@ export interface LocalFiles {
 	remove(path: string): Promise<void>;
 	/** True while someone is typing in the file and it isn't saved yet: remote changes to it wait. */
 	busy(path: string): boolean;
+	/** When the file last changed (ms, this device's clock), or null if unknown. */
+	modified?(path: string): Promise<number | null>;
 }
 
 /** What the engine remembers about a page between runs. */
@@ -90,6 +92,16 @@ export interface SyncOptions {
 	busyRetryMs?: number;
 	/** How long to wait before trying again while the brian is full, in ms. */
 	fullRetryMs?: number;
+	/**
+	 * When this device last had everything synced with this brian (ms, this device's clock), kept
+	 * outside the store so it outlives it. With it, a file the store doesn't know (the store was
+	 * lost, or is new) can be told apart from Brian's page: whichever didn't change since wins.
+	 */
+	syncedAt?: number | null;
+	/** Called (often) whenever everything is synced, with the time to keep as `syncedAt`. */
+	onSynced?(at: number): void;
+	/** How far the server's clock may be off from this device's, in ms (default 10 minutes). */
+	clockSkewMs?: number;
 	/** Where the engine says what it did and why. Paths and reasons only, never page text. */
 	log?: (level: 'info' | 'warn' | 'error', event: string, fields?: Record<string, unknown>) => void;
 }
@@ -120,6 +132,8 @@ class RequestError extends Error {
 }
 
 const REQUEST_TIMEOUT_MS = 30_000;
+/** How far the server's clock may be off from this device's when telling whether a page changed. */
+const CLOCK_SKEW_MS = 10 * 60 * 1000;
 
 /**
  * Keeps one brian's files on this device in sync with its Durable Object.
@@ -393,7 +407,7 @@ export class BrianSync {
 	// ---- Applying remote changes ----
 
 	/** A page changed on the server: apply its update and move or write its file. */
-	private async applyRemote(id: string, path: string, update: Uint8Array | null): Promise<void> {
+	private async applyRemote(id: string, path: string, update: Uint8Array | null, updatedAt?: number): Promise<void> {
 		if (!safePath(path)) return; // Never let a server path reach outside the brian's folder.
 		let page = this.pages.get(id);
 		if (!page) {
@@ -401,11 +415,18 @@ export class BrianSync {
 			if (this.tombstones.has(id)) return; // Deleted here; the delete is on its way.
 			const doc = this.doc(update);
 			const text = doc.getText(TEXT).toString();
-			await this.makeRoom(path, text);
+			const keep = await this.makeRoom(path, text, undefined, updatedAt);
 			page = { id, path, doc, text, synced: Y.encodeStateVector(doc), dirty: false, unsent: false, moved: false, refused: null, held: [] };
 			this.pages.set(id, page);
 			this.paths.set(foldPath(path), id);
-			await this.options.files.write(path, text);
+			if (keep !== null) {
+				// This device's version (or both merged) goes on top of Brian's, as an edit to send.
+				page.doc.transact(() => setText(page!.doc.getText(TEXT), keep));
+				page.text = keep;
+				page.dirty = true;
+				this.pending.add(id);
+			}
+			await this.options.files.write(path, page.text);
 			await this.save(page);
 			return;
 		}
@@ -447,21 +468,43 @@ export class BrianSync {
 	}
 
 	/**
-	 * A server page is about to land at `path`. Whatever sits there locally moves aside to
-	 * "name 2.md", unless it's a file found at start with the very same text (then it's adopted).
+	 * A server page is about to land at `path`. A file this device didn't know sits there (found
+	 * at start, `text` being the server's): it's the same page. If the texts differ, whichever
+	 * side didn't change since this device last synced gives way; if both changed, or that can't
+	 * be told, they're merged (see `mergeTexts`). Returns the text the page should end up with
+	 * when it isn't the server's, else null. Viewers never send, so theirs moves aside instead.
+	 * Another known page with the name moves aside to "name 2.md".
 	 */
-	private async makeRoom(path: string, text: string | null, self?: string): Promise<void> {
+	private async makeRoom(path: string, text: string | null, self?: string, updatedAt?: number): Promise<string | null> {
 		const fold = foldPath(path);
 		const candidate = this.candidates.get(fold);
 		if (candidate !== undefined) {
 			this.candidates.delete(fold);
-			const disk = await this.options.files.read(candidate);
-			if (disk !== null && normalizeText(disk) === text) return; // The same page: adopt it.
-			const aside = await this.freeLocalPath(candidate);
-			this.log('warn', 'conflict.moved_aside', { path: candidate, aside });
-			await this.options.files.rename(candidate, aside);
-			this.candidates.set(foldPath(aside), aside);
-			return;
+			const raw = await this.options.files.read(candidate);
+			const disk = raw === null ? null : normalizeText(raw);
+			if (disk === null || text === null || disk === text) return null; // The same page: adopt it.
+			if (this.options.readOnly) {
+				const aside = await this.freeLocalPath(candidate);
+				this.log('warn', 'conflict.moved_aside', { path: candidate, aside });
+				await this.options.files.rename(candidate, aside);
+				this.candidates.set(foldPath(aside), aside);
+				return null;
+			}
+			const since = this.options.syncedAt ?? null;
+			const modified = (await this.options.files.modified?.(candidate)) ?? null;
+			const localChanged = since === null || modified === null || modified > since;
+			const serverChanged = since === null || updatedAt === undefined || updatedAt > since - (this.options.clockSkewMs ?? CLOCK_SKEW_MS);
+			const fields = { path, since, modified, updatedAt: updatedAt ?? null };
+			if (localChanged && !serverChanged) {
+				this.log('info', 'conflict.device_wins', fields);
+				return disk;
+			}
+			if (serverChanged && !localChanged) {
+				this.log('info', 'conflict.brian_wins', fields);
+				return null;
+			}
+			this.log('warn', 'conflict.merged', fields);
+			return mergeTexts(text, disk);
 		}
 		const other = this.byPath(path);
 		if (other && other.id !== self) {
@@ -474,6 +517,7 @@ export class BrianSync {
 			this.pending.add(other.id);
 			await this.save(other);
 		}
+		return null;
 	}
 
 	private async freeLocalPath(path: string): Promise<string> {
@@ -589,6 +633,7 @@ export class BrianSync {
 				if (this.stopped) return;
 				await this.applyRemote(header.id as string, header.path as string, payloads[0] ?? null);
 				await this.advance(seq);
+				this.markSynced();
 			});
 		} else if (header.t === 'gone' && typeof header.id === 'string') {
 			void this.exclusive(async () => {
@@ -691,7 +736,7 @@ export class BrianSync {
 			for (const entry of header.pages as PulledPage[]) {
 				if ('later' in entry) queue.push(entry.id);
 				else if ('missing' in entry) await this.applyGone(entry.id);
-				else await this.applyRemote(entry.id, entry.path, payloads[entry.update]);
+				else await this.applyRemote(entry.id, entry.path, payloads[entry.update], entry.updatedAt);
 			}
 		}
 	}
@@ -756,6 +801,17 @@ export class BrianSync {
 			}
 		}
 		this.options.onStatus?.(this.status());
+		this.markSynced();
+	}
+
+	/**
+	 * Tells the plugin everything is synced right now, so it can keep the time as `syncedAt`. Only
+	 * when nothing waits at all: a time claimed too late would make a file's real edits look old.
+	 */
+	private markSynced(): void {
+		if (!this.connection || this.catchingUp || this.full || this.candidates.size || this.pending.size || this.tombstones.size) return;
+		if ([...this.pages.values()].some((p) => p.held.length)) return;
+		this.options.onSynced?.(Date.now());
 	}
 
 	/** Sends one page's local changes, whatever they are. */
