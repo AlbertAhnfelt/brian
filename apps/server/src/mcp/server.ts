@@ -7,12 +7,13 @@ import { activityOf } from '../brian/activity';
 import * as friends from '../brian/friends';
 import * as members from '../brian/members';
 import { Brian, instructions } from '../brian/router';
+import { log } from '../log';
 import type { Props } from '../props';
 
 /** How a shared brian is named in tool output: "shared brian "acme", you're a viewer". */
 const label = (b: BrianSummary) => `shared brian "${b.name}", you're ${b.role === 'owner' ? 'the owner' : `a ${b.role}`}`;
 
-type Result = { content: { type: 'text'; text: string }[]; isError?: boolean };
+type Result = { content: { type: 'text'; text: string; annotations?: { audience?: ('user' | 'assistant')[]; priority?: number } }[]; isError?: boolean };
 
 const text = (value: string): Result => ({ content: [{ type: 'text', text: value }] });
 
@@ -37,8 +38,26 @@ export async function createServer(): Promise<McpServer> {
 	const app = props.client || 'MCP';
 	const vault = await Brian.load(env, props.userId, app);
 	const server = new McpServer({ name: 'brian', version: '0.0.1' }, { instructions: instructions(vault, env.BASE_URL) });
+	const logs = vault.username ? `brian/${vault.username}/log/` : null;
 
-	server.registerTool(
+	/**
+	 * Every tool goes through here: each call is logged (which app, which tool, whether it worked,
+	 * how long it took, and session logs written).
+	 */
+	const tool = ((name: string, config: unknown, handler: (...args: unknown[]) => Promise<Result>) =>
+		server.registerTool(name, config as never, (async (...args: unknown[]) => {
+			const started = Date.now();
+			const result = await handler(...args);
+			const fields = { userId: props.userId, client: app, tool: name, ok: !result.isError, ms: Date.now() - started };
+			log(result.isError ? 'warn' : 'info', 'mcp.tool', result.isError ? { ...fields, error: result.content[0]?.text.slice(0, 300) } : fields);
+			const path = (args[0] as { path?: unknown } | undefined)?.path;
+			if (!result.isError && logs && (name === 'write_page' || name === 'edit_page') && typeof path === 'string' && path.toLowerCase().startsWith(logs.toLowerCase())) {
+				log('info', 'session_log.written', { userId: props.userId, client: app, tool: name, path });
+			}
+			return result;
+		}) as never)) as unknown as McpServer['registerTool'];
+
+	tool(
 		'whoami',
 		{
 			description:
@@ -56,7 +75,7 @@ export async function createServer(): Promise<McpServer> {
 		}
 	);
 
-	server.registerTool(
+	tool(
 		'list',
 		{
 			description:
@@ -71,7 +90,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'search',
 		{
 			description:
@@ -87,7 +106,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'read_page',
 		{
 			description: 'Read a full page by its path, e.g. notes/today.md. Returns its etag: keep it if you will overwrite the page.',
@@ -103,7 +122,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'write_page',
 		{
 			description:
@@ -117,7 +136,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'edit_page',
 		{
 			description:
@@ -136,7 +155,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'move_page',
 		{
 			description:
@@ -155,7 +174,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'delete_page',
 		{
 			description: 'Delete a page. It goes to the trash rather than being destroyed.',
@@ -168,7 +187,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'activity',
 		{
 			description:
@@ -211,7 +230,7 @@ export async function createServer(): Promise<McpServer> {
 	const memberRole = z.enum(['editor', 'viewer']);
 	const link = (id: string) => `${env.BASE_URL}/b/${id}`;
 
-	server.registerTool(
+	tool(
 		'create_brian',
 		{
 			description:
@@ -225,7 +244,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'brian_info',
 		{
 			description: 'A shared brian\'s members with their roles, its visibility and link, and (for its owner) the invitations not yet answered.',
@@ -244,7 +263,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'share_brian',
 		{
 			description:
@@ -261,7 +280,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'set_member',
 		{
 			description:
@@ -288,7 +307,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'update_brian',
 		{
 			description:
@@ -317,7 +336,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'leave_brian',
 		{
 			description: 'Leave a shared brian you\'re a member of. Its folder disappears from this Brian. The owner can\'t leave: they delete it instead.',
@@ -331,7 +350,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'delete_brian',
 		{
 			description: `Delete a shared brian you own, for every member. It goes to the trash for ${LIMITS.trashDays} days, and restore_brian brings it back with its members until then. Pass its name as confirm.`,
@@ -347,7 +366,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'restore_brian',
 		{
 			description: 'Bring a brian you deleted back from the trash, with its members. whoami lists the trash.',
@@ -364,7 +383,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'answer_invite',
 		{
 			description: 'Accept or decline an invitation to someone else\'s brian. whoami lists the invitations waiting. Accepting adds it as a folder in brian/; as an editor, what goes in it reaches every member.',
@@ -386,7 +405,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'join_brian',
 		{
 			description: 'Sync to a public brian, as a viewer, from its link (https://…/b/<id>) or id. It appears as a read-only folder in brian/.',
@@ -401,7 +420,7 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	server.registerTool(
+	tool(
 		'friends',
 		{
 			description:
