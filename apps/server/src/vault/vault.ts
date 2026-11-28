@@ -457,10 +457,12 @@ export class Vault extends DurableObject<Env> {
 		this.commit(() => this.trashPage(this.read(path), by));
 	}
 
-	private trashPage(page: Page, by: Author, prune = true): void {
+	/** With `keep` false the page is erased instead: no copy stays in the trash, and its sync state goes too. */
+	private trashPage(page: Page, by: Author, prune = true, keep = true): void {
 		{
 			if (prune) this.pruneTrash();
-			this.sql.exec(`INSERT INTO trash (page_id, path, content, deleted_at) VALUES (?, ?, ?, ?)`, page.id, page.path, page.content, Date.now());
+			if (keep) this.sql.exec(`INSERT INTO trash (page_id, path, content, deleted_at) VALUES (?, ?, ?, ?)`, page.id, page.path, page.content, Date.now());
+			else this.sql.exec(`DELETE FROM ystate WHERE page_id = ?`, page.id);
 			this.sql.exec(`DELETE FROM pages WHERE id = ?`, page.id);
 			this.sql.exec(`DELETE FROM pages_fts WHERE path = ?`, page.path);
 			this.sql.exec(
@@ -567,8 +569,11 @@ export class Vault extends DurableObject<Env> {
 		});
 	}
 
-	/** Trashes these pages, all in one change, except any that changed since `etag` (kept, and listed). */
-	trashPages(pages: { path: string; etag: string }[], by: Author = BRIAN): { trashed: string[]; kept: string[] } {
+	/**
+	 * Trashes these pages, all in one change, except any that changed since `etag` (kept, and listed).
+	 * With `erase`, nothing stays in the trash: for pages that moved to another brian, not deleted.
+	 */
+	trashPages(pages: { path: string; etag: string }[], by: Author = BRIAN, erase = false): { trashed: string[]; kept: string[] } {
 		return this.commit(() => {
 			this.pruneTrash();
 			const trashed: string[] = [];
@@ -578,7 +583,7 @@ export class Vault extends DurableObject<Env> {
 				if (!page) continue; // Already gone: nothing to do.
 				if (page.etag !== etag) kept.push(page.path);
 				else {
-					this.trashPage(page, by, false);
+					this.trashPage(page, by, false, !erase);
 					trashed.push(page.path);
 				}
 			}

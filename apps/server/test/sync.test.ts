@@ -1,6 +1,6 @@
 import type { BrianSummary, Outcome } from '@brian/shared';
 import { decodeFrame, encodeFrame, setText, TEXT, type SyncSession } from '@brian/sync';
-import { exports } from 'cloudflare:workers';
+import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { addMember, call, connect, ORIGIN, signedInUser, tool } from './helpers';
@@ -386,6 +386,21 @@ describe('shared brians', () => {
 		const trashOf = async (userId: string) => (await account.exportPages(userId)).filter((p) => p.path.includes('.trash/')).map((p) => p.content);
 		expect(await trashOf(ann.user.id)).toEqual([]);
 		expect(await trashOf(bo.user.id)).toEqual(['deleted by bo']);
+	});
+
+	it('erases pages moved out of a shared brian, so no copy stays in its trash', async () => {
+		const ann = await person('ann');
+		const bo = await person('bo');
+		const brian = value(await account.createBrian(ann.user.id, 'club', 'private')) as BrianSummary;
+		value(await addMember(ann.user.id, brian.id, bo.name, 'editor'));
+		const mount = (await account.brians(bo.user.id)).find((b) => b.id === brian.id)!.mount;
+
+		await tool(bo.token, 'write_page', { path: `brian/${mount}/oops/private.md`, content: 'my secret' });
+		expect((await tool(bo.token, 'move_page', { from: `brian/${mount}/oops/`, to: 'mine/' })).isError).toBe(false);
+
+		const everything = await env.VAULT.getByName(brian.id).exportAll();
+		expect(everything.map((p) => p.content).join('\n')).not.toContain('my secret');
+		expect((await account.exportPages(bo.user.id)).find((p) => p.path === 'mine/private.md')?.content).toBe('my secret');
 	});
 
 	it('tells devices at once when their brians change, so Obsidian looks again', async () => {

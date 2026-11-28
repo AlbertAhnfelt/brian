@@ -154,7 +154,8 @@ export class Brian {
 	/**
 	 * Moves a folder to another brian. Two brians can't share a transaction, so: check everything
 	 * first (clashes, room) and write nothing if it fails; copy the pages in chunks, each all or
-	 * none; and only once every page is copied, move the originals to the trash in one change.
+	 * none; and only once every page is copied, remove the originals in one change. Out of a
+	 * shared brian they're erased, not trashed, so its members keep no copy of what moved out.
 	 * Whatever goes wrong, no page is lost: at worst it's in both places. Pages already copied
 	 * with the same content are skipped, so running the same move again finishes an interrupted one.
 	 */
@@ -202,7 +203,7 @@ export class Brian {
 
 		let kept: string[];
 		try {
-			kept = (await source.vault.trashPages(copied, this.by)).kept;
+			kept = (await source.vault.trashPages(copied, this.by, source.brian !== null)).kept;
 		} catch (error) {
 			throw new VaultError(
 				`Copied all ${copied.length} pages to ${to}, but couldn't remove them from ${from}: ${(error as Error).message} ` +
