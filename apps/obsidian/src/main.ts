@@ -67,6 +67,8 @@ export default class BrianPlugin extends Plugin {
 	/** Refusals already shown as a notice. */
 	private told = new Set<string>();
 	private lastSync = 0;
+	/** The refresh in flight, shared by everyone who needs a token meanwhile. */
+	private refreshing: Promise<Tokens> | null = null;
 	logbook!: PluginLog;
 	log: LogFn = () => undefined;
 
@@ -168,31 +170,55 @@ export default class BrianPlugin extends Plugin {
 		this.render();
 	}
 
-	/** A valid access token, refreshed when it's about to expire. */
+	/**
+	 * A valid access token, refreshed when it's about to expire. Only one refresh runs at a time:
+	 * every refresh replaces the refresh token, so two at once would leave this device holding one
+	 * the server no longer takes. Whoever asks meanwhile waits for that one refresh.
+	 */
 	private async accessToken(): Promise<string> {
 		const tokens = this.settings.tokens;
 		if (!tokens || !this.settings.clientId) throw new SignedOut('Not signed in.');
 		if (tokens.expiresAt - Date.now() > 60_000) return tokens.access;
-		this.settings.tokens = await refresh(this.settings.server, this.settings.clientId, tokens);
-		await this.saveSettings();
-		return this.settings.tokens.access;
+		this.refreshing ??= this.refreshTokens(tokens).finally(() => (this.refreshing = null));
+		return (await this.refreshing).access;
+	}
+
+	private async refreshTokens(tokens: Tokens): Promise<Tokens> {
+		try {
+			const fresh = await refresh(this.settings.server, this.settings.clientId!, tokens);
+			// Saved before anyone uses it, so a crash right after can't lose the newest refresh token.
+			this.settings.tokens = fresh;
+			await this.saveSettings();
+			this.log('info', 'token.refreshed', { expiresInS: Math.round((fresh.expiresAt - Date.now()) / 1000) });
+			return fresh;
+		} catch (error) {
+			this.log(error instanceof SignedOut ? 'error' : 'warn', 'token.refresh_failed', {
+				reason: error instanceof SignedOut ? error.reason : (error as Error).message
+			});
+			throw error;
+		}
 	}
 
 	/** An authorized POST to Brian, refreshing the token once if Brian says it's stale. */
 	private async post(path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> | null }> {
-		const send = async () =>
-			requestUrl({
+		let used = '';
+		const send = async () => {
+			used = await this.accessToken();
+			return requestUrl({
 				url: `${this.settings.server}${path}`,
 				method: 'POST',
-				headers: { Authorization: `Bearer ${await this.accessToken()}` },
+				headers: { Authorization: `Bearer ${used}` },
 				...(body === undefined ? {} : { contentType: 'application/json', body: JSON.stringify(body) }),
 				throw: false
 			});
+		};
 		let response = await send();
 		if (response.status === 401 && this.settings.tokens) {
-			this.settings.tokens.expiresAt = 0; // Refresh once; still refused means signed out.
+			this.log('warn', 'token.rejected', { path });
+			// Refresh once, unless another request already did since this one was sent.
+			if (this.settings.tokens.access === used) this.settings.tokens.expiresAt = 0;
 			response = await send();
-			if (response.status === 401) throw new SignedOut('Signed out: sign in to Brian again.');
+			if (response.status === 401) throw new SignedOut('Signed out: sign in to Brian again.', 'access_token_rejected');
 		}
 		let json: Record<string, unknown> | null = null;
 		try {

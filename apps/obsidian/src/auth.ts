@@ -3,8 +3,18 @@ import { requestUrl } from 'obsidian';
 /** Where Brian sends the browser back after sign-in: Obsidian's own URL scheme. */
 export const REDIRECT_URI = 'obsidian://brian-auth';
 
-/** Brian no longer accepts this sign-in: the user has to sign in again. */
-export class SignedOut extends Error {}
+/** Brian no longer accepts this sign-in: the user has to sign in again. `reason` is the server's error code. */
+export class SignedOut extends Error {
+	constructor(
+		message: string,
+		readonly reason = 'not_signed_in'
+	) {
+		super(message);
+	}
+}
+
+/** Token errors that mean the sign-in itself is gone. Anything else may pass, so it's retried later. */
+const GONE = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client']);
 
 export interface Tokens {
 	access: string;
@@ -77,10 +87,24 @@ export async function finishSignIn(server: string, pending: PendingSignIn, param
 	});
 }
 
-/** A fresh access token from the refresh token. */
+/** How long to wait before asking again when Brian refuses a refresh token once. */
+const RETRY_REFUSED_MS = 3000;
+
+/**
+ * A fresh access token from the refresh token. A refusal is asked again once after a pause: the
+ * server's storage can briefly answer from before the last refresh. Only a second refusal signs out.
+ */
 export async function refresh(server: string, clientId: string, tokens: Tokens): Promise<Tokens> {
-	if (!tokens.refresh) throw new SignedOut('Signed out: sign in to Brian again.');
-	const fresh = await token(server, { grant_type: 'refresh_token', refresh_token: tokens.refresh, client_id: clientId, resource: `${server}/mcp` });
+	if (!tokens.refresh) throw new SignedOut('Signed out: sign in to Brian again.', 'no_refresh_token');
+	const form = { grant_type: 'refresh_token', refresh_token: tokens.refresh, client_id: clientId, resource: `${server}/mcp` };
+	let fresh: Tokens;
+	try {
+		fresh = await token(server, form);
+	} catch (error) {
+		if (!(error instanceof SignedOut)) throw error;
+		await new Promise((resolve) => setTimeout(resolve, RETRY_REFUSED_MS));
+		fresh = await token(server, form);
+	}
 	// Keep the old refresh token if the server didn't rotate it.
 	return { ...fresh, refresh: fresh.refresh ?? tokens.refresh };
 }
@@ -93,9 +117,18 @@ async function token(server: string, form: Record<string, string>): Promise<Toke
 		body: new URLSearchParams(form).toString(),
 		throw: false
 	});
-	// 400/401: the grant is gone (revoked, expired). Anything else is the server having trouble.
-	if (response.status === 400 || response.status === 401) throw new SignedOut('Signed out: sign in to Brian again.');
-	if (response.status >= 300) throw new Error(`Brian answered ${response.status}.`);
+	if (response.status >= 300) {
+		let body: { error?: string; error_description?: string } = {};
+		try {
+			body = response.json as typeof body;
+		} catch {
+			// Not JSON.
+		}
+		const why = `${body.error ?? response.status}${body.error_description ? `: ${body.error_description}` : ''}`;
+		// Only the grant (or the plugin's registration) being gone means signed out; the rest is retried later.
+		if (body.error && GONE.has(body.error)) throw new SignedOut(`Signed out (${why}): sign in to Brian again.`, body.error);
+		throw new Error(`Brian refused the sign-in for now (${why}).`);
+	}
 	const json = response.json as { access_token: string; refresh_token?: string; expires_in?: number };
 	return {
 		access: json.access_token,
