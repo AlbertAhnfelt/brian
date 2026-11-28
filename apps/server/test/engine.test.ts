@@ -309,7 +309,9 @@ describe('the sync engine, with devices against the real server', () => {
 			await quiet(device);
 			await device.stop();
 			device.store = new Store();
-			await new Promise((r) => setTimeout(r, 5));
+			expect(device.syncedAt).not.toBeNull();
+			// So that an edit on the server after this lands after syncedAt, even on a coarse clock.
+			await new Promise((r) => setTimeout(r, 50));
 			return { token, device };
 		}
 		const listed = async (token: string) => (await tool(token, 'list', { prefix: '' })).text.split('\n').filter((l) => l.endsWith('.md') && l !== 'BRIAN.md');
@@ -317,7 +319,7 @@ describe('the sync engine, with devices against the real server', () => {
 		it("keeps the device's edit when only the device changed the page", async () => {
 			const { token, device } = await forgetful('first\n');
 			device.files.files.set('page.md', 'first\nedited offline\n');
-			device.files.mtimes.set('page.md', Date.now());
+			device.files.mtimes.set('page.md', device.syncedAt! + 1000);
 			await device.start();
 			await quiet(device);
 			await quiet(device);
@@ -343,7 +345,7 @@ describe('the sync engine, with devices against the real server', () => {
 			const { token, device } = await forgetful('top\nbottom\n');
 			expect((await tool(token, 'edit_page', { path: 'page.md', old_string: 'top\n', new_string: 'top\nfrom an agent\n' })).isError).toBe(false);
 			device.files.files.set('page.md', 'top\nbottom\nfrom the device\n');
-			device.files.mtimes.set('page.md', Date.now());
+			device.files.mtimes.set('page.md', device.syncedAt! + 1000);
 			await device.start();
 			await quiet(device);
 			await quiet(device);
