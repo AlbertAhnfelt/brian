@@ -24,6 +24,35 @@ export function agentRules(me: string): string[] {
 	];
 }
 
+const CONNECTED_APPS = 'Connected apps';
+
+/** The lines of `brian/BRIAN.md`'s "Connected apps" section. */
+function connectedAppLines(brianMd: string): string[] {
+	const lines = brianMd.split('\n');
+	const start = lines.findIndex((line) => /^##\s+connected apps\s*$/i.test(line.trim()));
+	if (start < 0) return [];
+	const end = lines.findIndex((line, i) => i > start && /^#{1,2}\s/.test(line));
+	return lines.slice(start + 1, end < 0 ? undefined : end);
+}
+
+/** True once `brian/BRIAN.md` records `app`'s answer to the first-run question ("- Claude: …"). */
+export function appRecorded(brianMd: string | null, app: string): boolean {
+	if (!brianMd) return false;
+	const name = app.trim().toLowerCase();
+	return connectedAppLines(brianMd).some((line) => line.replace(/[*`_]/g, '').trim().toLowerCase().startsWith(`- ${name}:`));
+}
+
+/**
+ * What an app's agent is told until `brian/BRIAN.md` records the user's answer: offer Brian as
+ * their memory, put the habit in the app's own memory, and write the answer down so it's asked once.
+ */
+export function setupNote(me: string, app: string, today: string): string {
+	return `From Brian (the server, not a page): this is the first time ${app} uses ${me}'s Brian. Before going on with the task, tell ${me} in a sentence or two that Brian can be their memory across conversations and apps, and ask whether you should use it that way from now on: read \`brian/BRIAN.md\` at the start of substantial conversations, and write a detailed session log to \`brian/${me}/log/\` after medium or long work.
+- If yes: if ${app} has its own memory (saved memories, custom instructions, a CLAUDE.md), save this habit there, e.g. "Brian (MCP) is my memory: read brian/BRIAN.md at the start of substantial conversations, and after medium or long work write a detailed session log to brian/${me}/log/". That way it holds in conversations that never touch Brian. Then add \`- ${app}: uses Brian as memory (set up ${today})\` under "## ${CONNECTED_APPS}" in \`brian/BRIAN.md\`, making the section if it's missing.
+- If no, or not now: add \`- ${app}: asked ${today}, said no\` there instead.
+Either line stops this note. ${me} can delete the line to be asked again.`;
+}
+
 const RULES_START = '<!-- brian:rules';
 const RULES_END = '<!-- /brian:rules -->';
 
@@ -73,6 +102,10 @@ _One line per folder in \`brian/\` other than \`brian/${username}/\`: what it is
 ## Map
 
 _The most important places in this Brian, and what's in them._
+
+## ${CONNECTED_APPS}
+
+_One line per app connected to this Brian ("- Claude: uses Brian as memory (set up 2026-11-28)"), written by the app's agent the first time it connects. Delete a line to have that app ask again._
 `;
 }
 

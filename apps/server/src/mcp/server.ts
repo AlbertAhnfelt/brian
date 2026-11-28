@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { getMcpAuthContext } from 'agents/mcp/server';
 import { env } from 'cloudflare:workers';
-import { formatBytes, LIMITS, type ActivityEntry, type BrianSummary, type Outcome } from '@brian/shared';
+import { appRecorded, formatBytes, LIMITS, setupNote, type ActivityEntry, type BrianSummary, type Outcome } from '@brian/shared';
 import { z } from 'zod';
 import { activityOf } from '../brian/activity';
 import * as friends from '../brian/friends';
@@ -37,24 +37,29 @@ export async function createServer(): Promise<McpServer> {
 	// What the user connected through, as the app registered itself ("Claude"), for page history.
 	const app = props.client || 'MCP';
 	const vault = await Brian.load(env, props.userId, app);
-	const server = new McpServer({ name: 'brian', version: '0.0.1' }, { instructions: instructions(vault, env.BASE_URL) });
+	// Until brian/BRIAN.md records this app's answer to the first-run question, every result carries it.
+	const brianMd = vault.username ? await vault.read('brian/BRIAN.md').then((p) => p.content, () => null) : null;
+	const setup = vault.username && !appRecorded(brianMd, app) ? setupNote(vault.username, app, new Date().toISOString().slice(0, 10)) : null;
+	const server = new McpServer({ name: 'brian', version: '0.0.1' }, { instructions: `${instructions(vault, env.BASE_URL)}${setup ? `\n\n${setup}` : ''}` });
 	const logs = vault.username ? `brian/${vault.username}/log/` : null;
 
 	/**
 	 * Every tool goes through here: each call is logged (which app, which tool, whether it worked,
-	 * how long it took, and session logs written).
+	 * how long it took, and session logs written), and the setup note rides along while it's pending.
+	 * The note is its own block, marked for the assistant: it's for the agent to act on, not to show.
 	 */
 	const tool = ((name: string, config: unknown, handler: (...args: unknown[]) => Promise<Result>) =>
 		server.registerTool(name, config as never, (async (...args: unknown[]) => {
 			const started = Date.now();
 			const result = await handler(...args);
-			const fields = { userId: props.userId, client: app, tool: name, ok: !result.isError, ms: Date.now() - started };
+			const fields = { userId: props.userId, client: app, tool: name, ok: !result.isError, ms: Date.now() - started, setup: setup ? 'pending' : 'done' };
 			log(result.isError ? 'warn' : 'info', 'mcp.tool', result.isError ? { ...fields, error: result.content[0]?.text.slice(0, 300) } : fields);
 			const path = (args[0] as { path?: unknown } | undefined)?.path;
 			if (!result.isError && logs && (name === 'write_page' || name === 'edit_page') && typeof path === 'string' && path.toLowerCase().startsWith(logs.toLowerCase())) {
 				log('info', 'session_log.written', { userId: props.userId, client: app, tool: name, path });
 			}
-			return result;
+			if (!setup) return result;
+			return { ...result, content: [...result.content, { type: 'text', text: setup, annotations: { audience: ['assistant'], priority: 1 } }] };
 		}) as never)) as unknown as McpServer['registerTool'];
 
 	tool(

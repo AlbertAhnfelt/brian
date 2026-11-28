@@ -1,5 +1,6 @@
 import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
+import { appRecorded } from '@brian/shared';
 import { IDLE_SIGN_IN_S } from '../src/oauth';
 import { authorizeUrl, call, connect, connectTokens, consentHandle, Jar, ORIGIN, registerClient, signedInUser, tool } from './helpers';
 
@@ -112,7 +113,41 @@ describe('MCP', () => {
 	it('turns vault failures into readable tool errors', async () => {
 		const token = await connect((await signedInUser('errors@example.com')).jar);
 		const result = await tool(token, 'write_page', { path: '../escape.md', content: 'x' });
-		expect(result).toEqual({ isError: true, text: expect.stringContaining('".."') });
+		expect(result).toMatchObject({ isError: true, text: expect.stringContaining('".."') });
+	});
+});
+
+describe('first-run setup, once per app', () => {
+	it('asks through every result until brian/BRIAN.md records the answer, and again if the line goes', async () => {
+		const { user, jar } = await signedInUser('setup@example.com', 'setup');
+		await exports.Account.setUp(user.id);
+		const token = await connect(jar);
+
+		const first = await tool(token, 'list', { prefix: '' });
+		expect(first.text).not.toContain('first time');
+		expect(first.notes).toHaveLength(1);
+		expect(first.notes[0]).toContain('first time Test client uses setup');
+		expect(first.notes[0]).toContain('- Test client: uses Brian as memory');
+
+		const page = await tool(token, 'read_page', { path: 'brian/BRIAN.md' });
+		const etag = /etag: (\S+)/.exec(page.text)![1];
+		const content = page.text.split('\n\n').slice(1).join('\n\n');
+		expect(content).toContain('## Connected apps');
+		const answered = content.replace('## Connected apps\n', '## Connected apps\n\n- Test client: uses Brian as memory (set up 2026-11-28)\n');
+		expect((await tool(token, 'write_page', { path: 'brian/BRIAN.md', content: answered, expected_etag: etag })).isError).toBe(false);
+		expect((await tool(token, 'list', { prefix: '' })).notes).toEqual([]);
+
+		await tool(token, 'edit_page', { path: 'brian/BRIAN.md', old_string: '- Test client: uses Brian as memory (set up 2026-11-28)\n', new_string: '' });
+		expect((await tool(token, 'list', { prefix: '' })).notes).toHaveLength(1);
+	});
+
+	it('recognises the answer line however it is written, only in its section', () => {
+		const md = (section: string) => `# a's Brian\n\n## About a\n\n- Claude: not this one\n\n## Connected apps\n\n${section}\n## Map\n`;
+		expect(appRecorded(md('- Claude: asked 2026-11-28, said no\n'), 'Claude')).toBe(true);
+		expect(appRecorded(md('- **Claude**: uses Brian as memory\n'), 'claude')).toBe(true);
+		expect(appRecorded(md('- ChatGPT: uses Brian as memory\n'), 'Claude')).toBe(false);
+		expect(appRecorded(md(''), 'Claude')).toBe(false);
+		expect(appRecorded(null, 'Claude')).toBe(false);
 	});
 });
 

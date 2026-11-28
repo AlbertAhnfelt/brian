@@ -116,7 +116,10 @@ export async function connectTokens(jar: Jar): Promise<{ access_token: string; r
 	return { ...((await token.json()) as { access_token: string; refresh_token: string; expires_in: number }), clientId };
 }
 
-/** Calls an MCP tool and returns its text and whether it was an error. */
+/**
+ * Calls an MCP tool and returns its text and whether it was an error. Blocks meant only for the
+ * assistant (the first-run setup note) are left out of `text` and returned as `notes`.
+ */
 export async function tool(token: string, name: string, args: Record<string, unknown> = {}) {
 	const response = await call('/mcp', {
 		method: 'POST',
@@ -131,9 +134,12 @@ export async function tool(token: string, name: string, args: Record<string, unk
 	const json = JSON.parse(body.startsWith('{') ? body : /^data: (.*)$/m.exec(body)![1]);
 	if (!json.result) throw new Error(`MCP ${response.status}: ${body}`);
 	if (!json.result) throw new Error(`MCP ${response.status}: ${body}`);
+	const blocks = json.result.content as { text: string; annotations?: { audience?: string[] } }[];
+	const forAssistant = (c: (typeof blocks)[number]) => c.annotations?.audience?.length === 1 && c.annotations.audience[0] === 'assistant';
 	return {
-		text: (json.result.content as { text: string }[]).map((c) => c.text).join('\n'),
-		isError: Boolean(json.result.isError)
+		text: blocks.filter((c) => !forAssistant(c)).map((c) => c.text).join('\n'),
+		isError: Boolean(json.result.isError),
+		notes: blocks.filter(forAssistant).map((c) => c.text)
 	};
 }
 
