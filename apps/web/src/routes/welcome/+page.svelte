@@ -12,7 +12,7 @@
 <div class="card">
 	<h1>Pick a username</h1>
 	<p>
-		It names your own brian, and the folder <code>brian/&lt;username&gt;/</code> where your agents write.
+		It names your Brian, and the folder <code>brian/&lt;username&gt;/</code> where your agents write.
 	</p>
 	<p class="warning" role="note">
 		<strong>You can set it only once.</strong> It can't be changed later, so choose carefully.

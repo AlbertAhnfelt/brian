@@ -299,22 +299,22 @@
 			<details open={page.url.hash === '#share'}>
 				<summary>
 					<span class="check" aria-hidden="true">{done.share ? '✓' : '+'}</span>
-					<span class="title">Share a brian with someone</span>
-					<span class="meta">{data.shared ? `${data.shared} shared` : '1 minute'}</span>
+					<span class="title">Make a subbrian with a friend</span>
+					<span class="meta">{data.shared ? `${data.shared} subbrian${data.shared === 1 ? '' : 's'}` : '1 minute'}</span>
 				</summary>
 				<div class="body">
 					<p>
-						A shared brian is a folder you and others work in together: a project, a team's docs, a class. It appears in everyone's
-						vault at <code>brian/&lt;name&gt;/</code>, and everyone's agents can read it, so your agent knows what theirs wrote.
+						A subbrian is a folder you share with other people: a project, a team's docs, a class. Everyone gets the same pages in
+						their vault, at <code>brian/&lt;name&gt;/</code>, and everyone's agents can read them, so your agent knows what theirs wrote.
 					</p>
 					<ol class="howto">
-						<li>On <a href="/brians">brians</a>, create one and give it a name.</li>
+						<li>On <a href="/subbrians">subbrians</a>, create one and give it a name.</li>
 						<li>Invite people by username or email, as editors (they can change it) or viewers (they can read it).</li>
 						<li>Once they accept, it syncs to their vault and their agents too.</li>
 					</ol>
-					<p class="small">Your agents can do this too: ask one to "make a shared brian for our trip and invite Sam".</p>
+					<p class="small">Your agents can do this too: ask one to "make a subbrian for our trip and invite Sam".</p>
 					<div class="actions">
-						<a class="button ghost small" href="/brians">Go to brians</a>
+						<a class="button ghost small" href="/subbrians">Go to subbrians</a>
 					</div>
 				</div>
 			</details>
@@ -325,9 +325,9 @@
 
 	<section class="explain">
 		<h3>Your vault, and the brian/ folder</h3>
-		<p>Everything in your vault is your Brian. One folder in it, <code>brian/</code>, is where your agents keep their work:</p>
+		<p>Everything in your vault is your Brian. One folder in it, <code>brian/</code>, is your agents' space:</p>
 		<div class="tree" role="list" aria-label="Folders in your vault">
-			{#each [['My vault/', ''], ['├── Projects/, Journal/, …', 'your own notes'], ['└── brian/', ''], ['    ├── BRIAN.md', 'what agents know about you'], [`    ├── ${folder.slice(6)}`, "your agents' own space"], ['    └── <a shared brian>/', 'shared with others']] as [path, why] (path)}
+			{#each [['My vault/', ''], ['├── Projects/, Journal/, …', 'your own notes'], ['└── brian/', "your agents' space"], ['    ├── BRIAN.md', 'what agents know about you'], [`    ├── ${folder.slice(6)}`, 'their notes and research'], ['    └── <a subbrian>/', 'shared with friends']] as [path, why] (path)}
 				<span class="path" role="listitem">{path}</span><span class="why">{why}</span>
 			{/each}
 		</div>
@@ -337,12 +337,12 @@
 				to.
 			</li>
 			<li>
-				<strong><code>{folder}</code> belongs to your agents.</strong> They write session notes, research and summaries there without
-				asking. Read it whenever you like; you never have to tidy it.
+				<strong><code>brian/</code> belongs to your agents.</strong> They keep it up to date and write session notes, research and summaries
+				there without asking. Read it whenever you like; you never have to tidy it.
 			</li>
 			<li>
 				<strong><code>BRIAN.md</code> files tell agents how to work.</strong> The one in <code>brian/</code> is about you, and every agent
-				reads it first. Each shared brian has its own, describing what's in it.
+				reads it first. Each subbrian has its own, describing what's in it.
 			</li>
 		</ul>
 
@@ -374,6 +374,7 @@
 <style>
 	article {
 		max-width: 42rem;
+		margin: 0 auto;
 		padding-top: 2.5rem;
 	}
 

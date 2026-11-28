@@ -11,7 +11,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	}
 	// Private brians look the same as missing ones to non-members.
 	const view = await account().viewBrian(locals.user.id, params.id);
-	if (!view) error(404, 'No such brian.');
+	if (!view) error(404, 'No such subbrian.');
 	// Friends not yet in the brian or invited to it: suggestions for the invite field.
 	const inside = new Set(view.member ? [...view.members.map((m) => m.username), ...view.invites.map((i) => i.who)] : []);
 	const friends = view.member && view.brian.role === 'owner' ? (await account().friends(locals.user.id)).filter((f) => !inside.has(f)) : [];
@@ -34,7 +34,7 @@ export const actions: Actions = {
 	leave: async (event) => {
 		const failed = await act(event, (userId) => account().leave(userId, event.params.id));
 		if (failed) return failed;
-		redirect(303, '/brians');
+		redirect(303, '/subbrians');
 	},
 	invite: async ({ locals, params, request }) => {
 		if (!locals.user) redirect(303, `/login?next=${encodeURIComponent(`/b/${params.id}`)}`);
@@ -61,11 +61,11 @@ export const actions: Actions = {
 		const failed = await act(event, async (userId, form) => {
 			const view = await account().viewBrian(userId, event.params.id);
 			if (!view?.member || field(form, 'confirm').trim().toLowerCase() !== view.brian.name) {
-				return { ok: false, message: 'Type the brian’s name exactly to confirm.' };
+				return { ok: false, message: 'Type the subbrian’s name exactly to confirm.' };
 			}
 			return account().deleteBrian(userId, event.params.id);
 		});
 		if (failed) return failed;
-		redirect(303, '/brians');
+		redirect(303, '/subbrians');
 	}
 };

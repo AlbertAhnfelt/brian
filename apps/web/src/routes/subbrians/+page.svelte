@@ -8,14 +8,14 @@
 </script>
 
 <svelte:head>
-	<title>Brians · Brian</title>
+	<title>Subbrians · Brian</title>
 </svelte:head>
 
 <article>
-	<h1>Brians</h1>
+	<h1>Subbrians</h1>
 	<p>
-		Your own notes are your brian, <strong>{data.user?.username}</strong>, and only you can see them. Shared
-		brians are folders in <code>brian/</code> that other people are members of too.
+		Your own notes are your Brian, <strong>{data.user?.username}</strong>, and only you can see them. Subbrians
+		are folders in <code>brian/</code> that you share with other people: everyone's vault and agents get the same pages.
 	</p>
 
 	{#if data.invites.length}
@@ -42,7 +42,7 @@
 				{/each}
 			</ul>
 			<p class="muted small-print">
-				Accepting adds the brian as a folder in <code>brian/</code>, synced to your devices and visible to your agents.
+				Accepting adds the subbrian as a folder in <code>brian/</code>, synced to your devices and visible to your agents.
 				{#if data.invites.some((i) => i.role === 'editor')}As an editor, anything you put in it reaches every member.{/if}
 			</p>
 			{#if form?.inviteMessage}<p class="error">{form.inviteMessage}</p>{/if}
@@ -81,7 +81,7 @@
 		{#if form?.restoreMessage}<p class="error">{form.restoreMessage}</p>{/if}
 	{/if}
 
-	<h2>New brian</h2>
+	<h2>New subbrian</h2>
 	<form method="post" action="?/create" use:enhance class="create">
 		<label>
 			Name

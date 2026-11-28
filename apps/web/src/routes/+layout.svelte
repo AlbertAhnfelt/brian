@@ -20,8 +20,8 @@
 		{#if data.user}
 			<a href="/start" aria-current={page.url.pathname === '/start' ? 'page' : undefined}>get started</a>
 			<a href="/notes" aria-current={page.url.pathname === '/notes' || page.url.pathname.startsWith('/notes/') ? 'page' : undefined}>my brian</a>
-			<a href="/brians" aria-current={page.url.pathname === '/brians' || page.url.pathname.startsWith('/b/') ? 'page' : undefined}
-				>brians{#if data.invites}<span class="badge" title="{data.invites} invitation{data.invites === 1 ? '' : 's'}">{data.invites}</span>{/if}</a
+			<a href="/subbrians" aria-current={page.url.pathname === '/subbrians' || page.url.pathname.startsWith('/b/') ? 'page' : undefined}
+				>subbrians{#if data.invites}<span class="badge" title="{data.invites} invitation{data.invites === 1 ? '' : 's'}">{data.invites}</span>{/if}</a
 			>
 			<a href="/activity" aria-current={page.url.pathname === '/activity' ? 'page' : undefined}>activity</a>
 			<a href="/account" aria-current={page.url.pathname === '/account' ? 'page' : undefined}>account</a>
