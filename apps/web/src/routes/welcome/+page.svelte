@@ -39,6 +39,7 @@
 	</form>
 	<p id="rules" class="rules">{data.rules}</p>
 	{#if form?.message}<p class="error">{form.message}</p>{/if}
+	<p class="rules">Next, a short guide puts Brian in your Obsidian vault and your AI apps.</p>
 </div>
 
 <style>

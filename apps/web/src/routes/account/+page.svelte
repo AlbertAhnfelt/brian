@@ -96,7 +96,7 @@
 			{/each}
 		</ul>
 	{:else}
-		<p class="muted">No apps yet. <a href="/connect">Connect one.</a></p>
+		<p class="muted">No apps yet. <a href="/start#agents">Connect one.</a></p>
 	{/if}
 
 	<h2>What agents can do</h2>
