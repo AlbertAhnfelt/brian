@@ -372,7 +372,7 @@ describe('the sync engine, with devices against the real server', () => {
 		expect(notes(device)).toEqual(['todo.md']);
 	});
 
-	it('names the second of two offline creates with the same path "name 2" everywhere', async () => {
+	it('merges two offline creates with the same path into one page everywhere', async () => {
 		const token = await user('ann');
 		const [a, b] = [new Device(token), new Device(token)];
 		await a.start();
@@ -387,7 +387,7 @@ describe('the sync engine, with devices against the real server', () => {
 		await b.start();
 		await quiet(a, b);
 		await quiet(a, b);
-		const expected = { 'idea.md': 'from a', 'idea 2.md': 'from b' };
+		const expected = { 'idea.md': 'from a\nfrom b' };
 		for (const device of [a, b]) expect(Object.fromEntries(notes(device).map((path) => [path, device.files.files.get(path)]))).toEqual(expected);
 	});
 });
