@@ -84,6 +84,37 @@ export function applySplices(text: Y.Text, list: Splice[]): void {
 	}
 }
 
+/**
+ * Merges two versions of a note that both changed with no common version to compare against:
+ * every line either one has is kept, in order. Where they differ, `first`'s lines come before
+ * `second`'s. Nothing is lost: a line one side deleted comes back, and a line both sides edited
+ * appears in both versions, one after the other.
+ */
+export function mergeTexts(first: string, second: string): string {
+	if (first === second) return first;
+	// Every line ends with a newline while merging, so a last line without one can't run into the next.
+	const ends = first.endsWith('\n') || second.endsWith('\n');
+	const a = first.endsWith('\n') ? first : `${first}\n`;
+	const b = second.endsWith('\n') ? second : `${second}\n`;
+	const { chars1, chars2, lineArray } = dmp.diff_linesToChars_(a, b);
+	const diffs = dmp.diff_main(chars1, chars2, false);
+	dmp.diff_charsToLines_(diffs, lineArray);
+	let merged = '';
+	let theirs = '';
+	for (const [op, text] of diffs) {
+		if (op === DiffMatchPatch.DIFF_EQUAL) {
+			merged += theirs + text;
+			theirs = '';
+		} else if (op === DiffMatchPatch.DIFF_DELETE) {
+			merged += text;
+		} else {
+			theirs += text;
+		}
+	}
+	merged += theirs;
+	return ends ? merged : merged.slice(0, -1);
+}
+
 /** Makes the Y.Text read `value`, with the smallest edit. Call inside `doc.transact`. */
 export function setText(text: Y.Text, value: string): void {
 	applySplices(text, splices(text.toString(), value));

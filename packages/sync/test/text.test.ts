@@ -1,6 +1,40 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { applySplices, setText, splices, TEXT } from '../src/text';
+import { applySplices, mergeTexts, setText, splices, TEXT } from '../src/text';
+
+describe('mergeTexts', () => {
+	it('keeps lines added on either side, in place', () => {
+		const brian = '# Plan\n- a\n- b from Brian\n- c\n';
+		const device = '# Plan\n- a\n- c\n- d from the device\n';
+		expect(mergeTexts(brian, device)).toBe('# Plan\n- a\n- b from Brian\n- c\n- d from the device\n');
+	});
+
+	it('is the longer version when one only added to the other', () => {
+		expect(mergeTexts('one\ntwo\n', 'one\ntwo\nthree\n')).toBe('one\ntwo\nthree\n');
+		expect(mergeTexts('one\ntwo\nthree\n', 'one\nthree\n')).toBe('one\ntwo\nthree\n');
+	});
+
+	it('keeps both versions of a line edited on both sides, the first one first', () => {
+		expect(mergeTexts('- [ ] buy milk\n', '- [x] buy milk\n')).toBe('- [ ] buy milk\n- [x] buy milk\n');
+	});
+
+	it("doesn't glue last lines without a newline together", () => {
+		expect(mergeTexts('alpha', 'beta')).toBe('alpha\nbeta');
+		expect(mergeTexts('same\nalpha', 'same\nbeta')).toBe('same\nalpha\nbeta');
+	});
+
+	it('loses no line of either side, on random edits', () => {
+		const next = random(7);
+		for (let round = 0; round < 200; round++) {
+			const lines = Array.from({ length: 1 + Math.floor(next() * 12) }, (_, i) => `line ${i}`);
+			const edit = (tag: string) => lines.flatMap((line) => (next() < 0.2 ? [] : next() < 0.2 ? [line, `${tag} ${round}`] : [line])).join('\n');
+			const a = edit('a');
+			const b = edit('b');
+			const merged = mergeTexts(a, b).split('\n');
+			for (const line of [...a.split('\n'), ...b.split('\n')]) expect(merged).toContain(line);
+		}
+	});
+});
 
 const apply = (from: string, to: string) => {
 	let text = from;
