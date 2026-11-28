@@ -1,6 +1,6 @@
 /**
- * Usernames name a user's personal brian and their agent folder (`brian/<username>/`), and will
- * address "send it to my Brian". The same rules name shared brians and their folders.
+ * Usernames name a user's personal brian and their agent folder (`subbrians/<username>/`), and will
+ * address "send it to my Brian". The same rules name subbrians and their folders.
  */
 export const NAME_RULES = '3–32 characters: lowercase letters, digits and single hyphens, starting and ending with a letter or digit.';
 
@@ -9,7 +9,7 @@ const NAME = /^[a-z0-9](?:[a-z0-9]|-(?!-)){1,30}[a-z0-9]$/;
 /** Not available as usernames: they would be confusing, look official, or clash with routes. */
 const RESERVED = new Set([
 	'about', 'account', 'admin', 'administrator', 'api', 'app', 'apps', 'auth', 'authorize', 'b', 'billing',
-	'brian', 'brians', 'claude', 'connect', 'help', 'home', 'login', 'logout', 'mail', 'mcp', 'me', 'mod',
+	'brian', 'brians', 'claude', 'connect', 'start', 'subbrian', 'subbrians', 'help', 'home', 'login', 'logout', 'mail', 'mcp', 'me', 'mod',
 	'moderator', 'new', 'null', 'oauth', 'official', 'owner', 'privacy', 'root', 'security', 'settings',
 	'staff', 'support', 'system', 'team', 'terms', 'undefined', 'welcome', 'www'
 ]);
@@ -33,7 +33,7 @@ export function usernameProblem(name: string): string | null {
 
 /**
  * Sets a user's username. For now a username is chosen once and can't change, because it names
- * the `brian/<username>/` folder that agents write to.
+ * the `subbrians/<username>/` folder that agents write to.
  */
 export async function setUsername(
 	db: D1Database,

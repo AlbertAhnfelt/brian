@@ -118,7 +118,7 @@ describe('MCP', () => {
 });
 
 describe('first-run setup, once per app', () => {
-	it('asks through every result until brian/BRIAN.md records the answer, and again if the line goes', async () => {
+	it('asks through every result until subbrians/BRIAN.md records the answer, and again if the line goes', async () => {
 		const { user, jar } = await signedInUser('setup@example.com', 'setup');
 		await exports.Account.setUp(user.id);
 		const token = await connect(jar);
@@ -129,15 +129,15 @@ describe('first-run setup, once per app', () => {
 		expect(first.notes[0]).toContain('first time Test client uses setup');
 		expect(first.notes[0]).toContain('- Test client: uses Brian as memory');
 
-		const page = await tool(token, 'read_page', { path: 'brian/BRIAN.md' });
+		const page = await tool(token, 'read_page', { path: 'subbrians/BRIAN.md' });
 		const etag = /etag: (\S+)/.exec(page.text)![1];
 		const content = page.text.split('\n\n').slice(1).join('\n\n');
 		expect(content).toContain('## Connected apps');
 		const answered = content.replace('## Connected apps\n', '## Connected apps\n\n- Test client: uses Brian as memory (set up 2026-11-28)\n');
-		expect((await tool(token, 'write_page', { path: 'brian/BRIAN.md', content: answered, expected_etag: etag })).isError).toBe(false);
+		expect((await tool(token, 'write_page', { path: 'subbrians/BRIAN.md', content: answered, expected_etag: etag })).isError).toBe(false);
 		expect((await tool(token, 'list', { prefix: '' })).notes).toEqual([]);
 
-		await tool(token, 'edit_page', { path: 'brian/BRIAN.md', old_string: '- Test client: uses Brian as memory (set up 2026-11-28)\n', new_string: '' });
+		await tool(token, 'edit_page', { path: 'subbrians/BRIAN.md', old_string: '- Test client: uses Brian as memory (set up 2026-11-28)\n', new_string: '' });
 		expect((await tool(token, 'list', { prefix: '' })).notes).toHaveLength(1);
 	});
 

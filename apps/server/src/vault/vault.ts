@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { formatBytes, LIMITS, loginAllowed, withRules } from '@brian/shared';
+import { formatBytes, LEGACY_FOLDER, LIMITS, loginAllowed, SUBBRIANS, withRules } from '@brian/shared';
 import {
 	applySplices,
 	decodeFrame,
@@ -154,8 +154,8 @@ type PageRow = { id: string; path: string; content: string; etag: string; update
 
 /**
  * One brian's pages. A user's personal brian is the Durable Object named by their user ID; a
- * shared brian is the one named by its brian ID ("b_…"). Each has its own SQLite database, so a
- * request routed to one brian can never reach another's pages. Shared brians store paths
+ * subbrian is the one named by its brian ID ("b_…"). Each has its own SQLite database, so a
+ * request routed to one brian can never reach another's pages. Subbrians store paths
  * relative to their own folder, so each member can mount them under any name.
  *
  * Every page has a stable id, its markdown, and its Yjs document (a CRDT, the form in which
@@ -593,6 +593,40 @@ export class Vault extends DurableObject<Env> {
 	}
 
 	/**
+	 * Personal brians only, once: moves the agents' folder from brian/ to subbrians/, as one change,
+	 * so every device follows it like any folder move. A folder of the user's own already called
+	 * subbrians/ steps aside first, to "subbrians 2/". Trashed pages follow too, so restoring one
+	 * puts it back where it belongs. Returns how many pages moved; 0 once done, or with nothing to move.
+	 * Subbrians hold paths inside their folder, so they never call this.
+	 */
+	adoptSubbrians(): number {
+		if (this.sql.exec<{ value: number }>(`SELECT value FROM meta WHERE key = 'subbrians'`).toArray()[0]?.value === 1) return 0;
+		return this.commit(() => {
+			const under = (folder: string) =>
+				this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM pages WHERE substr(fold, 1, length(?1)) = ?1`, foldPath(`${folder}/`)).one().n;
+			let moved = 0;
+			if (under(LEGACY_FOLDER)) {
+				if (under(SUBBRIANS)) {
+					let n = 2;
+					while (under(`${SUBBRIANS} ${n}`)) n++;
+					this.moveFolderInside(SUBBRIANS, `${SUBBRIANS} ${n}`, BRIAN, false);
+				}
+				moved = this.moveFolderInside(LEGACY_FOLDER, SUBBRIANS, BRIAN, false).length;
+			}
+			const legacy = `${LEGACY_FOLDER}/`;
+			this.sql.exec(
+				`UPDATE trash SET path = ?1 || substr(path, ?2) WHERE lower(substr(path, 1, ?3)) = ?4`,
+				`${SUBBRIANS}/`,
+				legacy.length + 1,
+				legacy.length,
+				legacy
+			);
+			this.sql.exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('subbrians', 1)`);
+			return moved;
+		});
+	}
+
+	/**
 	 * Keeps Brian's block of the root BRIAN.md set to `block` (see `withRules`), creating the page if
 	 * there is none. Only acts when the block differs from the last one written, so a page the user
 	 * deleted stays deleted until the rules change. Never touches the rest of the page.
@@ -807,7 +841,7 @@ export class Vault extends DurableObject<Env> {
 		const cap = formatBytes(LIMITS.storageBytesPerUser);
 		throw new StorageFull(
 			this.ctx.id.name?.startsWith('b_')
-				? `This shared brian is full: its owner's Brian has used all of its ${cap}. Delete pages you don't need to make room.`
+				? `This subbrian is full: its owner's Brian has used all of its ${cap}. Delete pages you don't need to make room.`
 				: `Your Brian is full: it has used all of its ${cap}. Delete pages you don't need to make room (while it's full, the oldest pages in the trash are cleared first).`
 		);
 	}

@@ -27,13 +27,19 @@ export type Role = 'owner' | 'editor' | 'viewer';
 export interface SyncSession {
 	username: string;
 	brians: SyncBrian[];
+	/**
+	 * "subbrians" from servers that keep the agents' folder at subbrians/. A plugin that knows
+	 * subbrians/ syncs only with those: with an older server, it and Brian would disagree on where
+	 * every subbrian is.
+	 */
+	layout?: string;
 }
 
 export interface SyncBrian {
-	/** The shared brian's id, or null for the user's personal brian. */
+	/** The subbrian's id, or null for the user's personal brian. */
 	id: string | null;
 	name: string;
-	/** The folder under brian/ (shared brians only). */
+	/** The folder under subbrians/ (subbrians only). */
 	mount: string | null;
 	role: Role;
 	/** Open `wss://<host>/sync/socket?ticket=<ticket>`. */

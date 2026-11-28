@@ -16,13 +16,13 @@
 	<p class="read"><a class="button ghost" href="/b/{view.brian.id}/read">Read it</a></p>
 
 	{#if !view.member}
-		<p>A public subbrian. Sync to it to get it in your Brian as a read-only folder in <code>brian/</code>.</p>
+		<p>A public subbrian. Sync to it to get it in your Brian as a read-only folder in <code>subbrians/</code>.</p>
 		<form method="post" action="?/join" use:enhance>
 			<button class="button">Sync to this subbrian</button>
 		</form>
 	{:else}
 		<p>
-			In your Brian at <code>brian/{view.brian.mount}/</code>. You're {view.brian.role === 'owner' ? 'the owner' : `a ${view.brian.role}`},
+			In your Brian at <code>subbrians/{view.brian.mount}/</code>. You're {view.brian.role === 'owner' ? 'the owner' : `a ${view.brian.role}`},
 			and it's {view.brian.visibility}{view.brian.visibility === 'public' ? ': anyone with this page’s link can sync to it as a viewer' : ': invite only'}.
 			<a href="/activity?brian={view.brian.id}">See its activity</a>.
 		</p>
@@ -103,7 +103,7 @@
 				<input name="name" value={view.brian.name} autocapitalize="none" autocomplete="off" spellcheck="false" required />
 				<button class="button ghost">Rename</button>
 			</form>
-			{#if form?.renamed}<p class="notice">Renamed. It's now at <code>brian/{view.brian.name}/</code> for every member.</p>{/if}
+			{#if form?.renamed}<p class="notice">Renamed. It's now at <code>subbrians/{view.brian.name}/</code> for every member.</p>{/if}
 			<p class="muted small-print">
 				Lowercase letters, digits and hyphens. The folder moves to the new name for every member; anyone who already has a folder
 				by that name gets it with <code>-2</code> after it.

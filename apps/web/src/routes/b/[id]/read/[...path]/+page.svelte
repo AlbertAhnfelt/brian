@@ -30,7 +30,7 @@
 	{#snippet banner()}
 		{#if brian && brian.role === null}
 			<div class="banner">
-				<p>A public subbrian. Sync to it to get it in your Brian as a read-only folder in <code>brian/</code>, kept up to date.</p>
+				<p>A public subbrian. Sync to it to get it in your Brian as a read-only folder in <code>subbrians/</code>, kept up to date.</p>
 				{#if data.signedIn}
 					<form method="post" action="/b/{brian.id}?/join">
 						<button class="button">Sync to this subbrian</button>

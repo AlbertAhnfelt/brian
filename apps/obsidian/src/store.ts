@@ -42,6 +42,35 @@ export class IdbStore implements SyncStore {
 		return { cursor: cursor ?? 0, pages, tombstones, client };
 	}
 
+	/**
+	 * Changes the path of every page `to` gives a new one for (null keeps it), in one transaction.
+	 * Returns how many changed.
+	 */
+	async repath(to: (path: string) => string | null): Promise<number> {
+		const db = await this.db;
+		const tx = db.transaction(PAGES, 'readwrite');
+		const store = tx.objectStore(PAGES);
+		const pages = await done(store.getAll() as IDBRequest<PageRecord[]>);
+		let changed = 0;
+		for (const page of pages) {
+			const path = to(page.path);
+			if (path === null || path === page.path) continue;
+			store.put({ ...page, path });
+			changed++;
+		}
+		await new Promise<void>((resolve, reject) => {
+			tx.oncomplete = () => resolve();
+			tx.onerror = () => reject(tx.error);
+			tx.onabort = () => reject(tx.error);
+		});
+		return changed;
+	}
+
+	/** Closes this connection, so the database can be deleted later (see `destroy`). */
+	async close(): Promise<void> {
+		(await this.db).close();
+	}
+
 	setClient(client: number): Promise<void> {
 		return this.write(META, (store) => store.put(client, 'client'));
 	}

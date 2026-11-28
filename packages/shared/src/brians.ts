@@ -1,4 +1,4 @@
-/** A member's role in a shared brian. Each brian has exactly one owner. */
+/** A member's role in a subbrian. Each brian has exactly one owner. */
 export type Role = 'owner' | 'editor' | 'viewer';
 /** private: invite only, even to see it. public: anyone can join as a viewer. */
 export type Visibility = 'private' | 'public';
@@ -6,13 +6,13 @@ export type Visibility = 'private' | 'public';
 export const ROLES: readonly Role[] = ['owner', 'editor', 'viewer'];
 export const VISIBILITIES: readonly Visibility[] = ['private', 'public'];
 
-/** A shared brian as one of its members sees it. */
+/** A subbrian as one of its members sees it. */
 export interface BrianSummary {
 	id: string;
 	name: string;
 	visibility: Visibility;
 	role: Role;
-	/** Its folder in this member's Brian: brian/<mount>/. */
+	/** Its folder in this member's Brian: subbrians/<mount>/. */
 	mount: string;
 }
 

@@ -15,7 +15,7 @@
 	<h1>Subbrians</h1>
 	<p>
 		Your own notes are your Brian, <strong>{data.user?.username}</strong>, and only you can see them. Subbrians
-		are folders in <code>brian/</code> that you share with other people: everyone's vault and agents get the same pages.
+		are folders in <code>subbrians/</code> that you share with other people: everyone's vault and agents get the same pages.
 	</p>
 
 	{#if data.invites.length}
@@ -42,13 +42,13 @@
 				{/each}
 			</ul>
 			<p class="muted small-print">
-				Accepting adds the subbrian as a folder in <code>brian/</code>, synced to your devices and visible to your agents.
+				Accepting adds the subbrian as a folder in <code>subbrians/</code>, synced to your devices and visible to your agents.
 				{#if data.invites.some((i) => i.role === 'editor')}As an editor, anything you put in it reaches every member.{/if}
 			</p>
 			{#if form?.inviteMessage}<p class="error">{form.inviteMessage}</p>{/if}
 		</section>
 	{/if}
-	{#if form?.joined}<p class="notice">Joined. It's in your Brian at <code>brian/{form.joined}/</code>.</p>{/if}
+	{#if form?.joined}<p class="notice">Joined. It's in your Brian at <code>subbrians/{form.joined}/</code>.</p>{/if}
 
 	<h2>Shared with you</h2>
 	{#if data.brians.length}
@@ -56,7 +56,7 @@
 			{#each data.brians as brian (brian.id)}
 				<li class="row">
 					<a href="/b/{brian.id}">{brian.name}</a>
-					<span class="muted">brian/{brian.mount}/ · {brian.role} · {brian.visibility}</span>
+					<span class="muted">subbrians/{brian.mount}/ · {brian.role} · {brian.visibility}</span>
 				</li>
 			{/each}
 		</ul>
@@ -64,7 +64,7 @@
 		<p class="muted">None yet. Create one, or ask a friend to invite you to theirs.</p>
 	{/if}
 
-	{#if form?.restored}<p class="notice">Restored, with its members. It's back at <code>brian/{form.restored}/</code>.</p>{/if}
+	{#if form?.restored}<p class="notice">Restored, with its members. It's back at <code>subbrians/{form.restored}/</code>.</p>{/if}
 	{#if data.trashed.length}
 		<h2>Recently deleted</h2>
 		<ul>

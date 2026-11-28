@@ -57,14 +57,14 @@
 		{ id: 'other', label: 'Other apps' }
 	];
 
-	const folder = $derived(`brian/${data.username}/`);
+	const folder = $derived(`subbrians/${data.username}/`);
 	const tryPrompt = $derived(
-		`Read brian/BRIAN.md in my Brian. Then write a short note in ${folder} introducing yourself and what you'll keep there for me.`
+		`Read subbrians/BRIAN.md in my Brian. Then write a short note in ${folder} introducing yourself and what you'll keep there for me.`
 	);
 	const memoryPrompt =
-		"Write everything you've learned about me into my Brian: who I am, my work and projects, the tools I use and how I like you to work. Read brian/BRIAN.md first and add to it there, keeping it short and organised.";
+		"Write everything you've learned about me into my Brian: who I am, my work and projects, the tools I use and how I like you to work. Read subbrians/BRIAN.md first and add to it there, keeping it short and organised.";
 	const exportPrompt =
-		"This folder is my ChatGPT data export. Read conversations.json and write what it tells you about me into my Brian: add who I am, what I work on and how I like to work to brian/BRIAN.md, and write a page per major project or topic in brian/<username>/. Summarise; don't copy whole conversations.";
+		"This folder is my ChatGPT data export. Read conversations.json and write what it tells you about me into my Brian: add who I am, what I work on and how I like to work to subbrians/BRIAN.md, and write a page per major project or topic in subbrians/<username>/. Summarise; don't copy whole conversations.";
 </script>
 
 <svelte:head>
@@ -133,7 +133,7 @@
 								<strong>Brian must be the only thing syncing it.</strong> Turn off Obsidian Sync, iCloud, Git or Remotely Save for this
 								vault first. Two sync tools can apply the same edit twice.
 							</li>
-							<li>No vault yet? Create an empty one in Obsidian. A vault that already has a <code>brian/</code> folder must rename it first.</li>
+							<li>No vault yet? Create an empty one in Obsidian. A vault that already has a <code>subbrians/</code> folder must rename it first.</li>
 						</ul>
 					</div>
 					<ol class="howto">
@@ -305,7 +305,7 @@
 				<div class="body">
 					<p>
 						A subbrian is a folder you share with other people: a project, a team's docs, a class. Everyone gets the same pages in
-						their vault, at <code>brian/&lt;name&gt;/</code>, and everyone's agents can read them, so your agent knows what theirs wrote.
+						their vault, at <code>subbrians/&lt;name&gt;/</code>, and everyone's agents can read them, so your agent knows what theirs wrote.
 					</p>
 					<ol class="howto">
 						<li>On <a href="/subbrians">subbrians</a>, create one and give it a name.</li>
@@ -324,31 +324,31 @@
 	<h2 id="how">How Brian works</h2>
 
 	<section class="explain">
-		<h3>Your vault, and the brian/ folder</h3>
-		<p>Everything in your vault is your Brian. One folder in it, <code>brian/</code>, is your agents' space:</p>
+		<h3>Your vault, and the subbrians/ folder</h3>
+		<p>Everything in your vault is your Brian. One folder in it, <code>subbrians/</code>, is your agents' space:</p>
 		<div class="tree" role="list" aria-label="Folders in your vault">
-			{#each [['My vault/', ''], ['├── Projects/, Journal/, …', 'your own notes'], ['└── brian/', "your agents' space"], ['    ├── BRIAN.md', 'what agents know about you'], [`    ├── ${folder.slice(6)}`, 'their notes and research'], ['    └── <a subbrian>/', 'shared with friends']] as [path, why] (path)}
+			{#each [['My vault/', ''], ['├── Projects/, Journal/, …', 'your own notes'], ['└── subbrians/', "your agents' space"], ['    ├── BRIAN.md', 'what agents know about you'], [`    ├── ${data.username}/`, 'their notes and research'], ['    └── <a subbrian>/', 'shared with friends']] as [path, why] (path)}
 				<span class="path" role="listitem">{path}</span><span class="why">{why}</span>
 			{/each}
 		</div>
 		<ul class="points">
 			<li>
-				<strong>Outside <code>brian/</code> is yours.</strong> Write anything there. Agents read it, but only change it when you ask them
+				<strong>Outside <code>subbrians/</code> is yours.</strong> Write anything there. Agents read it, but only change it when you ask them
 				to.
 			</li>
 			<li>
-				<strong><code>brian/</code> belongs to your agents.</strong> They keep it up to date and write session notes, research and summaries
+				<strong><code>subbrians/</code> belongs to your agents.</strong> They keep it up to date and write session notes, research and summaries
 				there without asking. Read it whenever you like; you never have to tidy it.
 			</li>
 			<li>
-				<strong><code>BRIAN.md</code> files tell agents how to work.</strong> The one in <code>brian/</code> is about you, and every agent
+				<strong><code>BRIAN.md</code> files tell agents how to work.</strong> The one in <code>subbrians/</code> is about you, and every agent
 				reads it first. Each subbrian has its own, describing what's in it.
 			</li>
 		</ul>
 
 		<h3>Brian learns as you work</h3>
 		<p>
-			Agents keep <code>brian/BRIAN.md</code> up to date as they learn things about you. When you want something done a certain way
+			Agents keep <code>subbrians/BRIAN.md</code> up to date as they learn things about you. When you want something done a certain way
 			from now on, say so:
 		</p>
 		<ul class="quotes">

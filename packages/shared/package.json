@@ -5,6 +5,7 @@
 	"type": "module",
 	"exports": {
 		".": "./src/index.ts",
-		"./limits": "./src/limits.ts"
+		"./limits": "./src/limits.ts",
+		"./folders": "./src/folders.ts"
 	}
 }

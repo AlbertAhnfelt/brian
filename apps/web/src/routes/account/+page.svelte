@@ -19,7 +19,7 @@
 
 	<h2>Username</h2>
 	{#if data.user?.username}
-		<p><strong class="ink">{data.user.username}</strong> · names your Brian and your agents' folder, <code>brian/{data.user.username}/</code>.</p>
+		<p><strong class="ink">{data.user.username}</strong> · names your Brian and your agents' folder, <code>subbrians/{data.user.username}/</code>.</p>
 	{:else}
 		<p>You haven't picked one yet. <a href="/welcome?next=/account">Pick a username</a> to finish setting up your Brian.</p>
 	{/if}

@@ -3,7 +3,7 @@ import { LIMITS, type BrianSummary, type Outcome } from '@brian/shared';
 import { env, exports } from 'cloudflare:workers';
 import * as Y from 'yjs';
 import { describe, expect, it } from 'vitest';
-import { addMember, call, connect as oauthConnect, signedInUser, tool } from './helpers';
+import { addMember, call, connect as oauthConnect, legacy, signedInUser, tool } from './helpers';
 
 /** A device's files, in memory. `typing` marks files someone is typing in. */
 class Files implements LocalFiles {
@@ -75,7 +75,7 @@ class Store implements SyncStore {
 /** Connects like the plugin will: fetch a ticket with the OAuth token, then open the socket. */
 function connector(token: string, brian: string | null = null): Connect {
 	return async ({ message, close }) => {
-		const session = (await (await call('/mcp/sync', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })).json()) as SyncSession;
+		const session = (await (await call('/mcp/sync', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Brian-Layout': 'subbrians' } })).json()) as SyncSession;
 		const { ticket } = session.brians.find((b) => b.id === brian)!;
 		const response = await call(`/sync/socket?ticket=${ticket}`, { headers: { Upgrade: 'websocket' } });
 		const ws = response.webSocket;
@@ -599,5 +599,33 @@ describe('viewers and many devices', () => {
 		const final = await read(token, 'shared.md');
 		for (const d of devices) expect(d.files.files.get('shared.md')).toBe(final);
 		expect(final.length).toBeGreaterThan(10);
+	});
+});
+
+describe('moving brian/ to subbrians/', () => {
+	it('a device that synced brian/ follows the move, with every page once, and keeps syncing', async () => {
+		const { user: me, jar } = await signedInUser(`mover-${crypto.randomUUID().slice(0, 6)}@example.com`);
+		const token = await oauthConnect(jar);
+		await tool(token, 'write_page', { path: 'subbrians/agent/notes.md', content: 'agent notes' });
+		const laptop = new Device(token);
+		await laptop.start();
+		await quiet(laptop);
+		expect(laptop.files.files.get('subbrians/agent/notes.md')).toBe('agent notes');
+
+		// Back to how it was before: the laptop follows the server to brian/.
+		await legacy(me.id);
+		await quiet(laptop);
+		expect(laptop.files.files.get('brian/agent/notes.md')).toBe('agent notes');
+
+		// The next request from anyone moves it; the laptop follows, and its socket is closed and reopened.
+		await tool(token, 'list', { prefix: '' });
+		await quiet(laptop);
+		expect(notes(laptop).filter((path) => !path.startsWith('subbrians/'))).toEqual([]);
+		expect(laptop.files.files.get('subbrians/agent/notes.md')).toBe('agent notes');
+
+		await laptop.save('subbrians/agent/notes.md', 'agent notes, edited');
+		await quiet(laptop);
+		expect(await read(token, 'subbrians/agent/notes.md')).toBe('agent notes, edited');
+		expect((await tool(token, 'list', { prefix: 'subbrians/agent/' })).text.split('\n')).toEqual(['subbrians/agent/notes.md']);
 	});
 });

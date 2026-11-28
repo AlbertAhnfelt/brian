@@ -2,7 +2,7 @@ import { loadReader } from '#lib/server/reader.ts';
 import type { PageServerLoad } from './$types';
 
 /**
- * One shared brian, read-only: for its members, and for anyone at all when it's public, signed in
+ * One subbrian, read-only: for its members, and for anyone at all when it's public, signed in
  * or not. The server decides; a private brian is a 404 to everyone else.
  */
 export const load: PageServerLoad = async ({ locals, params, url, setHeaders }) => {

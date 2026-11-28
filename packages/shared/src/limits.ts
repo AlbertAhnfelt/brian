@@ -14,9 +14,9 @@ export const LIMITS = {
 	pageBytes: 1_990_000,
 	/** Length of a page path, in characters. */
 	pathLength: 512,
-	/** How long deleted pages, and deleted shared brians, stay in the trash. */
+	/** How long deleted pages, and deleted subbrians, stay in the trash. */
 	trashDays: 30,
-	/** Shared brians a user can be a member of, owner or not. Search asks each one, so keep it modest. */
+	/** Subbrians a user can be a member of, owner or not. Search asks each one, so keep it modest. */
 	sharedBriansPerUser: 50,
 	/** Invitations to one brian waiting for an answer (to accounts and to email addresses together). */
 	openInvitesPerBrian: 100,
@@ -29,13 +29,13 @@ export const LIMITS = {
 	/** How long a website login lasts. */
 	sessionDays: 30,
 	/**
-	 * Storage per user: their personal brian plus the shared brians they own (trash included).
+	 * Storage per user: their personal brian plus the subbrians they own (trash included).
 	 * Counts page text, trash and sync state. Past it, writes that add data are refused.
 	 */
 	storageBytesPerUser: 3 * 1024 ** 3,
 	/** Agents are warned once a user's storage passes this share of storageBytesPerUser. */
 	storageWarnShare: 0.9,
-	/** Shared brians one user can own, the ones in the trash included. */
+	/** Subbrians one user can own, the ones in the trash included. */
 	ownedBriansPerUser: 20
 } as const;
 

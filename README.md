@@ -8,9 +8,9 @@ Hosted at [mybrian.dev](https://mybrian.dev). Brian is early: expect rough edges
 
 - **Your Brian** is your notes, stored on Brian's servers. Agents reach it through [MCP](https://modelcontextprotocol.io): they can list, search, read, write, move and delete pages.
 - **The Obsidian plugin** syncs your vault with your Brian, live, across all your devices. Edits from several devices and agents merge instead of overwriting each other.
-- **`brian/` is where agents work.** `brian/<your username>/` is theirs to write in freely. Everything else in your vault is your own notes, which agents only edit when you ask them to.
-- **`BRIAN.md` files tell agents how to work.** The one at the root holds the rules every agent follows, `brian/BRIAN.md` holds what they've learned about you, and each shared brian has its own guide. Agents keep them up to date.
-- **Shared brians** are folders you share with other people, at `brian/<name>/`. Invite someone by username or email address as an editor (their changes reach everyone) or a viewer (read-only); they join once they accept. Public brians can be joined by anyone with the link, as viewers. Your agents can create, share and delete brians too, unless you turn that off on your account page. A deleted brian stays in the trash for 30 days.
+- **`subbrians/` is where agents work.** `subbrians/<your username>/` is theirs to write in freely. Everything else in your vault is your own notes, which agents only edit when you ask them to.
+- **`BRIAN.md` files tell agents how to work.** The one at the root holds the rules every agent follows, `subbrians/BRIAN.md` holds what they've learned about you, and each subbrian has its own guide. Agents keep them up to date.
+- **Subbrians** are folders you share with other people, at `subbrians/<name>/`. Invite someone by username or email address as an editor (their changes reach everyone) or a viewer (read-only); they join once they accept. Public subbrians can be joined by anyone with the link, as viewers. Your agents can create, share and delete subbrians too, unless you turn that off on your account page. A deleted subbrian stays in the trash for 30 days.
 
 ## Get started
 
@@ -30,7 +30,7 @@ Before you start:
 
 - **Back up your vault.** Brian is new, and it syncs your whole vault.
 - **Brian must be the only thing syncing the vault.** Turn off Obsidian Sync, iCloud, Git and Remotely Save for it first: with two sync tools, edits can arrive twice.
-- A vault that already has a `brian/` folder has to rename it first.
+- A vault that already has a `subbrians/` folder has to rename it first.
 
 ### Disclosures
 
@@ -58,7 +58,7 @@ apps/
   server/     OAuth 2.1 authorization server + MCP endpoint
     src/auth/   /authorize consent page (reuses the website session)
     src/mcp/    MCP server and tools
-    src/brian/  brians: membership and invitations (members.ts) and path routing for MCP (router.ts)
+    src/brian/  subbrians: membership and invitations (members.ts) and path routing for MCP (router.ts)
     src/vault/  Vault Durable Object: one brian's pages (SQLite + full-text search + change feed,
                 a Yjs document and history per page) and its sync WebSockets
     src/sync/   POST /mcp/sync (sync tickets) and GET /sync/socket
@@ -78,12 +78,14 @@ One origin serves everything. `/mcp`, `/authorize`, `/oauth/*`, `/sync/*` and `/
 
 A user's **Brian** is made of **brians**, each a folder of markdown pages with its own `Vault` Durable Object, so a request routed to one brian can never reach another's pages:
 
-- **Personal brian:** the vault root, plus `brian/<username>/`. Only its owner can see it, and it's never shared. Its Durable Object is named after the user ID.
-- **Shared brians:** mounted at `brian/<mount>/`, with members and invitations in D1. Each has exactly one owner, plus editors and viewers. Owners invite people by username or email (an address with no account yet waits in `email_invites` until someone signs in with it); nobody becomes a member without accepting. Deleting a brian moves it to the trash (`brians.deleted_at`, members in `deleted_members`) for 30 days; a daily cron purges it. Its Durable Object is named after the brian ID (`b_<uuid>`).
+- **Personal brian:** the vault root, plus `subbrians/BRIAN.md` and `subbrians/<username>/`. Only its owner can see it, and it's never shared. Its Durable Object is named after the user ID.
+- **Subbrians** (shared brians): mounted at `subbrians/<mount>/`, with members and invitations in D1. Each has exactly one owner, plus editors and viewers. Owners invite people by username or email (an address with no account yet waits in `email_invites` until someone signs in with it); nobody becomes a member without accepting. Deleting a brian moves it to the trash (`brians.deleted_at`, members in `deleted_members`) for 30 days; a daily cron purges it. Its Durable Object is named after the brian ID (`b_<uuid>`).
 
-On every MCP request, `src/brian/router.ts` loads the user's memberships and routes `brian/<mount>/…` to that brian's vault, with everything else going to the personal one. Roles are enforced there, in code, and pages from shared brians come labelled as such. The rules agents follow live in one place, `agentRules()` in `packages/shared/src/templates.ts`: they make up both the MCP server's instructions and the block Brian keeps current in each user's root `BRIAN.md`.
+On every MCP request, `src/brian/router.ts` loads the user's memberships and routes `subbrians/<mount>/…` to that subbrian's vault, with everything else going to the personal one. Roles are enforced there, in code, and pages from subbrians come labelled as such. The rules agents follow live in one place, `agentRules()` in `packages/shared/src/templates.ts`: they make up both the MCP server's instructions and the block Brian keeps current in each user's root `BRIAN.md`.
 
-Users choose a username once, on `/welcome`, before an app can connect. Shared brians are managed on `/brians` and `/b/<id>`. Limits (pages per brian, page size, shared brians per user, …) live in `packages/shared/src/limits.ts`.
+The agents' folder was called `brian/` until November 2026. A personal brian still laid out that way is moved to `subbrians/` once, as one change, on its user's next request (`Vault.adoptSubbrians`, through `personalVault()` in `members.ts`); devices follow it like any folder move. The Obsidian plugin moves its own copy before it starts syncing, and sends `X-Brian-Layout: subbrians`: the server refuses older plugins with a request to update. For a while, agents' paths under `brian/` are read as `subbrians/` (`current()` in `router.ts`). The name lives in one place, `packages/shared/src/folders.ts`.
+
+Users choose a username once, on `/welcome`, before an app can connect. Subbrians are managed on `/subbrians` and `/b/<id>`. Limits (pages per brian, page size, subbrians per user, …) live in `packages/shared/src/limits.ts`.
 
 ### Local development
 
