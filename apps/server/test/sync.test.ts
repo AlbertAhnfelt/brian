@@ -357,6 +357,21 @@ describe('shared brians', () => {
 		expect(response.status).toBe(401);
 	});
 
+	it("closes a disconnected app's sockets in every brian, and it can't open new ones", async () => {
+		const ann = await person('ann');
+		const brian = value(await account.createBrian(ann.user.id, 'club', 'private')) as BrianSummary;
+		const tickets = (await session(ann.token)).brians;
+		const personal = await Device.open(tickets.find((b) => b.id === null)!.ticket);
+		const shared = await Device.open(tickets.find((b) => b.id === brian.id)!.ticket);
+
+		const [grant] = await account.connections(ann.user.id);
+		await account.disconnect(ann.user.id, grant.grantId);
+		for (let i = 0; i < 50 && (personal.closed === null || shared.closed === null); i++) await new Promise((r) => setTimeout(r, 10));
+		expect([personal.closed, shared.closed]).toEqual([4003, 4003]);
+		const again = await call('/mcp/sync', { method: 'POST', headers: { Authorization: `Bearer ${ann.token}` } });
+		expect(again.status).toBe(401);
+	});
+
 	it('tells devices at once when their brians change, so Obsidian looks again', async () => {
 		const ann = await person('ann');
 		const bo = await person('bo');

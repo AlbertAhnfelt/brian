@@ -25,8 +25,10 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		);
 	}
 
+	/** Revokes the app, then closes the user's sync sockets: the revoked app can't open new ones. */
 	async disconnect(userId: string, grantId: string): Promise<void> {
 		await getOAuthApi(oauthOptions, this.env).revokeGrant(grantId, userId);
+		await members.closeSync(this.env, userId);
 	}
 
 	/** The personal brian, plus every shared brian the user is in, under brian/<mount>/. */

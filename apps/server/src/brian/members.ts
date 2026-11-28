@@ -510,6 +510,16 @@ async function kick(env: Bindings, brianId: string, userId: string): Promise<voi
 }
 
 /**
+ * Closes all the user's sync sockets, in their personal brian and every shared one, and voids their
+ * unused tickets. Used when they disconnect an app: devices still signed in reconnect with a fresh
+ * ticket, and the disconnected one can't get one.
+ */
+export async function closeSync(env: Bindings, userId: string): Promise<void> {
+	const ids = [userId, ...(await membershipsOf(env.DB, userId)).map((b) => b.id)];
+	await Promise.all(ids.map((id) => env.VAULT.getByName(id).kick(userId, true)));
+}
+
+/**
  * Tells the user's devices their list of brians changed (one joined, created or restored), by
  * closing their personal brian's sync socket with "membership changed": Obsidian then looks again
  * at once instead of at its next 5-minute check. A failure here never fails the change itself.
