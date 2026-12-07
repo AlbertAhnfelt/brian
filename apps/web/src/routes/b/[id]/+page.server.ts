@@ -48,6 +48,11 @@ export const actions: Actions = {
 	role: (event) =>
 		act(event, (userId, form) => account().setRole(userId, event.params.id, field(form, 'username'), memberRole(form))),
 	remove: (event) => act(event, (userId, form) => account().removeMember(userId, event.params.id, field(form, 'username'))),
+	rename: async (event) => {
+		const failed = await act(event, (userId, form) => account().renameBrian(userId, event.params.id, field(form, 'name')));
+		if (failed) return failed;
+		return { renamed: true };
+	},
 	visibility: (event) =>
 		act(event, (userId, form) =>
 			account().setVisibility(userId, event.params.id, field(form, 'visibility') === 'public' ? 'public' : 'private')

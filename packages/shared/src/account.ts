@@ -42,6 +42,8 @@ export interface AccountRpc {
 	viewBrian(userId: string, brianId: string): Promise<BrianView | null>;
 	createBrian(userId: string, name: string, visibility: Visibility): Promise<Outcome<BrianSummary>>;
 	setVisibility(userId: string, brianId: string, visibility: Visibility): Promise<Outcome>;
+	/** Renames the brian, and every member's folder with it (brian/<name>/). Owner only. Returns the new name. */
+	renameBrian(userId: string, brianId: string, name: string): Promise<Outcome<string>>;
 	/**
 	 * The owner invites someone by username or email address. They become a member only when they
 	 * accept. An email with no account behind it waits until someone signs in with it.

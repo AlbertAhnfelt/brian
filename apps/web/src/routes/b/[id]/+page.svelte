@@ -98,6 +98,17 @@
 				They join once they accept. Editors' changes reach every member; viewers can read, but not change it.
 			</p>
 
+			<h2>Name</h2>
+			<form method="post" action="?/rename" use:enhance class="inline">
+				<input name="name" value={view.brian.name} autocapitalize="none" autocomplete="off" spellcheck="false" required />
+				<button class="button ghost">Rename</button>
+			</form>
+			{#if form?.renamed}<p class="notice">Renamed. It's now at <code>brian/{view.brian.name}/</code> for every member.</p>{/if}
+			<p class="muted small-print">
+				Lowercase letters, digits and hyphens. The folder moves to the new name for every member; anyone who already has a folder
+				by that name gets it with <code>-2</code> after it.
+			</p>
+
 			<h2>Visibility</h2>
 			<form method="post" action="?/visibility" use:enhance>
 				<input type="hidden" name="visibility" value={view.brian.visibility === 'public' ? 'private' : 'public'} />

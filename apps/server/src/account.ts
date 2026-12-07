@@ -77,6 +77,10 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return members.setVisibility(this.env.DB, userId, brianId, visibility);
 	}
 
+	renameBrian(userId: string, brianId: string, name: string): Promise<Outcome<string>> {
+		return members.renameBrian(this.env, userId, brianId, name);
+	}
+
 	invite(userId: string, brianId: string, who: string, role: Exclude<Role, 'owner'>): Promise<Outcome<Invited>> {
 		return members.invite(this.env, userId, brianId, who, role);
 	}
