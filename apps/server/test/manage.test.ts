@@ -1,7 +1,7 @@
 import { linkLogin, LIMITS, type BrianSummary, type Outcome } from '@brian/shared';
 import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { purgeDeletedBrians, setMount } from '../src/brian/members';
+import { purgeDeletedBrians } from '../src/brian/members';
 import { addMember, call, connect, signedInUser, tool } from './helpers';
 
 const account = exports.Account;
@@ -44,17 +44,18 @@ describe('the trash for brians', () => {
 		const ann = await person('ann');
 		const bo = await person('bo');
 		const brian = await brianOf(ann);
+		// Bo's own notes hold brian/acme/, so the brian comes to him at brian/acme-2/.
+		await tool(bo.token, 'write_page', { path: 'brian/acme/mine.md', content: 'mine' });
 		value(await addMember(ann.user.id, brian.id, bo.name, 'viewer'));
 		await tool(ann.token, 'write_page', { path: 'brian/acme/plan.md', content: 'the plan' });
-		value(await setMount(env, bo.user.id, brian.id, 'anns-acme'));
 		value(await account.deleteBrian(ann.user.id, brian.id));
 
 		// Only the owner restores.
 		expect(await account.restoreBrian(bo.user.id, brian.id)).toMatchObject({ ok: false });
 		expect(value(await account.restoreBrian(ann.user.id, brian.id))).toMatchObject({ id: brian.id, role: 'owner', mount: 'acme' });
 		expect(await account.deletedBrians(ann.user.id)).toEqual([]);
-		expect(await account.brians(bo.user.id)).toMatchObject([{ id: brian.id, role: 'viewer', mount: 'anns-acme' }]);
-		expect((await tool(bo.token, 'read_page', { path: 'brian/anns-acme/plan.md' })).text).toContain('the plan');
+		expect(await account.brians(bo.user.id)).toMatchObject([{ id: brian.id, role: 'viewer', mount: 'acme-2' }]);
+		expect((await tool(bo.token, 'read_page', { path: 'brian/acme-2/plan.md' })).text).toContain('the plan');
 		expect(await account.restoreBrian(ann.user.id, brian.id)).toMatchObject({ ok: false }); // Not in the trash any more.
 	});
 
@@ -203,6 +204,51 @@ describe('invitations by email', () => {
 	});
 });
 
+describe('renaming a brian', () => {
+	it("renames it for every member, giving a clashing member the next free folder", async () => {
+		const ann = await person('ann');
+		const bo = await person('bo');
+		const cy = await person('cy');
+		const brian = await brianOf(ann);
+		value(await addMember(ann.user.id, brian.id, bo.name, 'editor'));
+		value(await addMember(ann.user.id, brian.id, cy.name, 'viewer'));
+		await tool(ann.token, 'write_page', { path: 'brian/acme/plan.md', content: 'the plan' });
+		// Cy already has notes of their own at brian/thesis/.
+		await tool(cy.token, 'write_page', { path: 'brian/thesis/notes.md', content: 'cy' });
+
+		expect(value(await account.renameBrian(ann.user.id, brian.id, 'Thesis'))).toBe('thesis');
+		expect(await account.brians(ann.user.id)).toMatchObject([{ name: 'thesis', mount: 'thesis' }]);
+		expect(await account.brians(bo.user.id)).toMatchObject([{ name: 'thesis', mount: 'thesis' }]);
+		expect(await account.brians(cy.user.id)).toMatchObject([{ name: 'thesis', mount: 'thesis-2' }]);
+		expect((await tool(cy.token, 'read_page', { path: 'brian/thesis-2/plan.md' })).text).toContain('the plan');
+		expect((await tool(cy.token, 'read_page', { path: 'brian/thesis/notes.md' })).text).toContain('cy');
+		expect((await account.viewBrian(bo.user.id, brian.id))?.brian.name).toBe('thesis');
+
+		// Renaming to a name Cy's folder can now take brings Cy along too.
+		value(await account.renameBrian(ann.user.id, brian.id, 'paper'));
+		expect(await account.brians(cy.user.id)).toMatchObject([{ mount: 'paper' }]);
+
+		// Only the owner, and only to a valid name that's free in the owner's Brian.
+		expect(await account.renameBrian(bo.user.id, brian.id, 'mine')).toMatchObject({ ok: false });
+		expect(await account.renameBrian(ann.user.id, brian.id, 'Not Valid!')).toMatchObject({ ok: false });
+		await tool(ann.token, 'write_page', { path: 'brian/taken/x.md', content: 'x' });
+		expect(await account.renameBrian(ann.user.id, brian.id, 'taken')).toMatchObject({ ok: false });
+		expect(await account.brians(bo.user.id)).toMatchObject([{ name: 'paper', mount: 'paper' }]);
+	});
+
+	it('can be undone from Activity, for everyone', async () => {
+		const ann = await person('ann');
+		const bo = await person('bo');
+		const brian = await brianOf(ann);
+		value(await addMember(ann.user.id, brian.id, bo.name, 'editor'));
+		value(await account.renameBrian(ann.user.id, brian.id, 'paper'));
+		const entry = (await account.activity(ann.user.id, { brian: brian.id })).entries.find((e) => e.action === 'brian.rename');
+		expect(entry).toMatchObject({ from: 'acme', undoable: true });
+		value(await account.undo(ann.user.id, entry!.key));
+		expect(await account.brians(bo.user.id)).toMatchObject([{ name: 'acme', mount: 'acme' }]);
+	});
+});
+
 describe('agents managing brians', () => {
 	it('create, share, rename, publish, delete and restore a brian, like the website', async () => {
 		const ann = await person('ann');
@@ -233,18 +279,23 @@ describe('agents managing brians', () => {
 
 		expect((await tool(ann.token, 'update_brian', { brian: 'thesis', visibility: 'public', folder: 'paper' })).text).toContain('brian/paper/');
 		expect(await account.brians(ann.user.id)).toMatchObject([{ name: 'paper', mount: 'paper', visibility: 'public' }]);
-		expect(await account.brians(bo.user.id)).toMatchObject([{ mount: 'thesis' }]); // Bo's folder keeps its name.
+		expect(await account.brians(bo.user.id)).toMatchObject([{ name: 'paper', mount: 'paper' }]); // Bo's folder moves too.
+		expect((await tool(bo.token, 'read_page', { path: 'brian/paper/ch1.md' })).text).toContain('chapter one');
+		// Only the owner renames.
+		expect((await tool(bo.token, 'update_brian', { brian: 'paper', name: 'bos' })).text).toContain('Only the owner');
+		expect((await tool(ann.token, 'update_brian', { brian: 'paper', name: 'thesis' })).text).toContain('brian/thesis/');
+		expect((await tool(ann.token, 'update_brian', { brian: 'thesis', folder: 'paper' })).text).toContain('brian/paper/'); // The older spelling.
 
 		const wrong = await tool(ann.token, 'delete_brian', { brian: 'paper', confirm: 'thesis' });
 		expect(wrong).toMatchObject({ isError: true, text: expect.stringContaining('"paper"') });
-		expect((await tool(bo.token, 'delete_brian', { brian: 'thesis', confirm: 'paper' })).isError).toBe(true); // Not bo's.
+		expect((await tool(bo.token, 'delete_brian', { brian: 'paper', confirm: 'paper' })).isError).toBe(true); // Not bo's.
 		expect((await tool(ann.token, 'delete_brian', { brian: 'paper', confirm: 'paper' })).text).toContain('trash');
 		expect(await account.brians(bo.user.id)).toEqual([]);
 		expect((await tool(ann.token, 'whoami')).text).toContain('In the trash');
 		expect((await tool(ann.token, 'restore_brian', { brian: 'paper' })).text).toContain('Restored');
-		expect((await tool(bo.token, 'read_page', { path: 'brian/thesis/ch1.md' })).text).toContain('chapter one');
+		expect((await tool(bo.token, 'read_page', { path: 'brian/paper/ch1.md' })).text).toContain('chapter one');
 
-		expect((await tool(bo.token, 'leave_brian', { brian: 'thesis' })).isError).toBe(false);
+		expect((await tool(bo.token, 'leave_brian', { brian: 'paper' })).isError).toBe(false);
 		expect(await account.brians(bo.user.id)).toEqual([]);
 		expect((await tool(ann.token, 'leave_brian', { brian: 'paper' })).isError).toBe(true); // Owners delete instead.
 	});

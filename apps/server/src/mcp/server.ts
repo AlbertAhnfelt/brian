@@ -316,21 +316,25 @@ export async function createServer(): Promise<McpServer> {
 		'update_brian',
 		{
 			description:
-				'Rename a shared brian\'s folder in this Brian, or (owner only) make it private or public. Renaming only changes your own folder; when the owner renames it, new members get the new name too, while other members keep their folders.',
-			inputSchema: z.object({ brian: brianRef, folder: z.string().min(1).optional(), visibility: z.enum(['private', 'public']).optional() })
+				'Rename a shared brian you own, or make it private or public. Owner only. Renaming changes the brian\'s name and moves its folder to brian/<new name>/ for every member (a member who already has a folder by that name gets <new name>-2). Names are lowercase letters, digits and hyphens.',
+			inputSchema: z.object({
+				brian: brianRef,
+				name: z.string().min(1).optional().describe('The new name. It is also the folder: brian/<name>/.'),
+				folder: z.string().min(1).optional().describe('Same as name (older spelling).'),
+				visibility: z.enum(['private', 'public']).optional()
+			})
 		},
-		({ brian, folder, visibility }) =>
+		({ brian, name, folder, visibility }) =>
 			manage(async () => {
 				const b = vault.brian(brian);
-				if (!folder && !visibility) throw new Error('Pass a new folder name, a visibility, or both.');
-				if (visibility && visibility !== b.visibility && b.role !== 'owner') throw new Error(`Only the owner of "${b.name}" changes who can see it.`);
+				const rename = name ?? folder;
+				if (!rename && !visibility) throw new Error('Pass a new name, a visibility, or both.');
+				if (b.role !== 'owner') throw new Error(`Only the owner of "${b.name}" can rename it or change who can see it.`);
 				const done: string[] = [];
-				// The folder first: it's the change that can be refused (a name taken), so nothing is half done.
-				if (folder) {
-					const mount = outcome(await members.setMount(env, props.userId, b.id, folder, app));
-					// Obsidian moves the folder when it next looks; this makes it look now.
-					await members.notify(env, props.userId);
-					done.push(`It's now at brian/${mount}/.`);
+				// The name first: it's the change that can be refused (a folder taken), so nothing is half done.
+				if (rename) {
+					const renamed = outcome(await members.renameBrian(env, props.userId, b.id, rename, app));
+					done.push(`"${renamed}" is now at brian/${renamed}/, for every member.`);
 				}
 				if (visibility && visibility !== b.visibility) {
 					const changed = await members.setVisibility(env.DB, props.userId, b.id, visibility, app);
