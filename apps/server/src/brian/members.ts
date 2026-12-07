@@ -17,7 +17,7 @@ import {
 	type Role,
 	type Visibility
 } from '@brian/shared';
-import { log as logEvent } from '../log';
+import { log as logEvent, reason } from '../log';
 
 /**
  * Shared brians and their members. Every function acts as `userId` and checks that user's role
@@ -116,10 +116,11 @@ async function usernameOf(db: D1Database, userId: string): Promise<string | null
  * It must not be the user's own agent folder, another mount, or a folder already holding the
  * user's own pages under brian/.
  */
-async function pickMount(env: Bindings, userId: string, name: string): Promise<string | null> {
+async function pickMount(env: Bindings, userId: string, name: string, keep?: string): Promise<string | null> {
 	const username = await usernameOf(env.DB, userId);
 	if (!username) return null;
-	const taken = new Set((await membershipsOf(env.DB, userId)).map((m) => m.mount));
+	// `keep`: the folder the brian being moved has now, free for itself.
+	const taken = new Set((await membershipsOf(env.DB, userId)).map((m) => m.mount).filter((m) => m !== keep));
 	const personal = env.VAULT.getByName(userId);
 	for (let n = 1; n <= LIMITS.folderNameAttempts; n++) {
 		const suffix = n === 1 ? '' : `-${n}`;
@@ -477,32 +478,79 @@ export async function leave(env: Bindings, userId: string, brianId: string, sour
 }
 
 /**
- * Renames the folder a shared brian appears under in this user's own Brian (brian/<mount>/), as
- * when they rename it in Obsidian. Only their own folder changes, nobody else's. When the owner
- * renames it, the brian's name follows.
+ * The owner renames a shared brian (from the website, an agent, or by renaming its folder in
+ * Obsidian). The brian takes the new name and every member's folder moves to brian/<name>/: one
+ * name for everyone. The owner's own folder must be free, or nothing changes; a member whose
+ * brian/<name>/ is taken in their Brian gets the next free name (<name>-2, …). Members' devices are
+ * told at once, so Obsidian moves the folder; agents find it there on their next call. Returns the
+ * owner's new folder (the new name).
  */
-export async function setMount(env: Bindings, userId: string, brianId: string, input: string, source = WEBSITE): Promise<Outcome<string>> {
+export async function renameBrian(env: Bindings, userId: string, brianId: string, input: string, source = WEBSITE): Promise<Outcome<string>> {
 	const mine = await membership(env.DB, userId, brianId);
 	if (!mine) return no(NOT_FOUND);
-	const mount = normalizeName(input);
-	if (mount === mine.mount) return ok(mount);
-	if (!isValidName(mount)) return no(`Shared brians' folders are ${NAME_RULES}`);
-	if (mount === (await usernameOf(env.DB, userId))) return no('That folder is where your agents keep their notes.');
-	if ((await membershipsOf(env.DB, userId)).some((m) => m.mount === mount)) return no('Another shared brian already has that folder.');
-	const { folders, files } = await env.VAULT.getByName(userId).list(`brian/${mount}/`);
-	if (folders.length || files.length) return no(`brian/${mount}/ already holds notes of your own.`);
+	if (mine.role !== 'owner') return no(`Only the owner of "${mine.name}" can rename it.`);
+	const name = normalizeName(input);
+	if (!isValidName(name)) return no(`Brian names are ${NAME_RULES}`);
+	if (name === mine.name && name === mine.mount) return ok(name);
+	if (name !== mine.mount) {
+		if (name === (await usernameOf(env.DB, userId))) return no('That folder is where your agents keep their notes.');
+		if ((await membershipsOf(env.DB, userId)).some((m) => m.mount === name)) return no('Another shared brian already has that folder.');
+		const { folders, files } = await env.VAULT.getByName(userId).list(`brian/${name}/`);
+		if (folders.length || files.length) return no(`brian/${name}/ already holds notes of your own.`);
+	}
 	try {
-		const moves = [env.DB.prepare('UPDATE members SET mount = ? WHERE brian_id = ? AND user_id = ?').bind(mount, brianId, userId)];
-		// The owner renaming their folder renames the brian too; other members' folders keep their names.
-		if (mine.role === 'owner') moves.push(env.DB.prepare('UPDATE brians SET name = ? WHERE id = ?').bind(mount, brianId));
-		await env.DB.batch(moves);
+		await env.DB.batch([
+			env.DB.prepare('UPDATE members SET mount = ? WHERE brian_id = ? AND user_id = ?').bind(name, brianId, userId),
+			env.DB.prepare('UPDATE brians SET name = ? WHERE id = ?').bind(name, brianId)
+		]);
 	} catch (error) {
 		if (String(error).includes('UNIQUE')) return no('Another shared brian already has that folder.');
 		throw error;
 	}
-	// Only the brian's own name is everyone's business; a member's folder is theirs alone.
-	if (mine.role === 'owner' && mine.name !== mount) await log(env.DB, brianId, userId, source, 'brian.rename', { target: mount, from: mine.name });
-	return ok(mount);
+	if (mine.name !== name) await log(env.DB, brianId, userId, source, 'brian.rename', { target: name, from: mine.name });
+	logEvent('info', 'brian.renamed', { brianId, by: userId, from: mine.name, to: name, source });
+	await notify(env, userId);
+
+	// Every other member's folder follows. One that fails is logged and keeps its folder: the rename stands.
+	const others = (
+		await env.DB.prepare(`SELECT user_id, mount FROM members WHERE brian_id = ? AND user_id != ?`).bind(brianId, userId).all<{ user_id: string; mount: string }>()
+	).results;
+	for (const member of others) {
+		try {
+			const moved = await moveMember(env, brianId, member.user_id, member.mount, name);
+			logEvent(moved ? 'info' : 'warn', moved ? 'brian.rename.member_moved' : 'brian.rename.member_kept', {
+				brianId,
+				userId: member.user_id,
+				from: member.mount,
+				to: moved ?? member.mount
+			});
+			if (moved && moved !== member.mount) await notify(env, member.user_id);
+		} catch (error) {
+			logEvent('error', 'brian.rename.member_failed', { brianId, userId: member.user_id, reason: reason(error) });
+		}
+	}
+	return ok(name);
+}
+
+/**
+ * Moves one member's folder for a brian to `name`, or the next free name in their Brian. Returns the
+ * folder it's at now, or null if no free name was found (it stays where it was).
+ */
+async function moveMember(env: Bindings, brianId: string, userId: string, current: string, name: string): Promise<string | null> {
+	if (current === name) return current;
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const mount = await pickMount(env, userId, name, current);
+		if (!mount) return null;
+		if (mount === current) return current;
+		try {
+			await env.DB.prepare('UPDATE members SET mount = ? WHERE brian_id = ? AND user_id = ?').bind(mount, brianId, userId).run();
+			return mount;
+		} catch (error) {
+			// Taken meanwhile (they joined or renamed something at the same moment): look again once.
+			if (!String(error).includes('UNIQUE')) throw error;
+		}
+	}
+	return null;
 }
 
 /** Closes the user's sync sockets to a brian, so a new role (or none) applies at once. */

@@ -128,7 +128,7 @@ describe('sync tickets', () => {
 		expect(await one('b_00000000-0000-0000-0000-000000000000')).toEqual([]);
 	});
 
-	it('let a member rename where a shared brian appears in their own Brian, and only theirs', async () => {
+	it("lets the owner rename a shared brian from Obsidian, moving every member's folder", async () => {
 		const ann = await person('ann');
 		const bo = await person('bo');
 		const shared = value(await account.createBrian(ann.user.id, 'acme', 'private')) as BrianSummary;
@@ -137,15 +137,15 @@ describe('sync tickets', () => {
 		const rename = (token: string, mount: string, brian = shared.id) =>
 			call('/mcp/sync/mount', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ brian, mount }) });
 		expect((await rename(ann.token, 'work')).status).toBe(200);
-		expect((await session(ann.token)).brians.find((b) => b.id === shared.id)!.mount).toBe('work');
-		expect((await session(ann.token)).brians.find((b) => b.id === shared.id)!.name).toBe('work');
-		expect((await session(bo.token)).brians.find((b) => b.id === shared.id)!.mount).toBe('acme');
-		// A member renaming their folder changes only their folder, not the brian's name.
-		expect((await rename(bo.token, 'bos-copy')).status).toBe(200);
-		expect((await session(bo.token)).brians.find((b) => b.id === shared.id)!.name).toBe('work');
+		for (const token of [ann.token, bo.token]) {
+			expect((await session(token)).brians.find((b) => b.id === shared.id)).toMatchObject({ name: 'work', mount: 'work' });
+		}
+		// A member can't: Obsidian puts their folder back.
+		expect((await rename(bo.token, 'bos-copy')).status).toBe(409);
+		expect((await session(bo.token)).brians.find((b) => b.id === shared.id)).toMatchObject({ name: 'work', mount: 'work' });
 		// Agents follow the new folder.
 		await tool(ann.token, 'write_page', { path: 'brian/work/b.md', content: 'shared' });
-		expect((await tool(bo.token, 'read_page', { path: 'brian/bos-copy/b.md' })).text).toContain('shared');
+		expect((await tool(bo.token, 'read_page', { path: 'brian/work/b.md' })).text).toContain('shared');
 		for (const bad of ['Not Valid!', ann.name, 'mine']) expect((await rename(ann.token, bad)).status).toBe(409);
 		expect((await rename(ann.token, 'x', 'b_00000000-0000-0000-0000-000000000000')).status).toBe(409);
 		expect((await call('/mcp/sync/mount', { method: 'POST', body: '{}' })).status).toBe(401);

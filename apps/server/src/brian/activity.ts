@@ -18,7 +18,7 @@ const PAGE = 50;
 const FETCH = PAGE + 10;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const UNDOABLE_PAGE = new Set(['create', 'move', 'delete']);
-const UNDOABLE_BRIAN = new Set<BrianAction>(['brian.create', 'brian.visibility', 'brian.invite', 'brian.uninvite', 'brian.role', 'brian.remove', 'brian.restore']);
+const UNDOABLE_BRIAN = new Set<BrianAction>(['brian.create', 'brian.visibility', 'brian.rename', 'brian.invite', 'brian.uninvite', 'brian.role', 'brian.remove', 'brian.restore']);
 const OWNER_ONLY = new Set<string>(['brian.invite', 'brian.uninvite']);
 
 /** A brian the user can see the history of: one they're in, or one they were in that's in the trash. */
@@ -224,6 +224,9 @@ export async function undo(env: Bindings, userId: string, key: string): Promise<
 		case 'brian.visibility':
 			if (row.from_value !== 'private' && row.from_value !== 'public') break;
 			return done(await members.setVisibility(env.DB, userId, id, row.from_value, by), `"${brian.name}" is ${row.from_value} again.`);
+		case 'brian.rename':
+			if (!row.from_value) break;
+			return done(await members.renameBrian(env, userId, id, row.from_value, by), `"${brian.name}" is called ${row.from_value} again, for every member.`);
 		case 'brian.invite':
 			if (!row.target) break;
 			return done(await members.cancelInvite(env, userId, id, row.target, by), `Took back the invitation to ${row.target}.`);
