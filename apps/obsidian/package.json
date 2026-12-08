@@ -1,7 +1,7 @@
 {
 	"name": "@brian/obsidian",
 	"private": true,
-	"version": "0.1.4",
+	"version": "0.1.5",
 	"type": "module",
 	"scripts": {
 		"build": "node esbuild.config.mjs production",
