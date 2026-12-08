@@ -156,6 +156,14 @@ export class BrianSync {
 	private candidates = new Map<string, string>();
 	/** Pages with something to send. */
 	private pending = new Set<string>();
+	/**
+	 * Renames this engine made whose report hasn't come back yet ("from\nto", folded → how many).
+	 * The app reports every rename, the engine's own included, and that report is handled only
+	 * after the step that made it. By then another page may have taken the old name (a catch-up
+	 * moved one page aside and put another at its name), and taking the report for the user's
+	 * would move that other page onto a taken name: "name 2 2.md", and its file sent up as new.
+	 */
+	private ownRenames = new Map<string, number>();
 	private cursor = 0;
 	private catchingUp = false;
 	private seenDuringCatchUp = 0;
@@ -264,6 +272,7 @@ export class BrianSync {
 
 	fileRenamed(from: string, to: string): Promise<void> {
 		return this.exclusive(async () => {
+			if (this.takeOwnRename(from, to)) return; // Already done: the page moved with its file.
 			const page = this.byPath(from);
 			if (!page) return this.ingest(to, normalizeText((await this.options.files.read(to)) ?? ''));
 			if (this.options.readOnly) return;
@@ -432,7 +441,7 @@ export class BrianSync {
 		}
 		if (path !== page.path && !page.moved) {
 			await this.makeRoom(path, null, id);
-			await this.options.files.rename(page.path, path);
+			await this.renameFile(page.path, path);
 			this.repath(page, path);
 		}
 		if (update) {
@@ -486,7 +495,7 @@ export class BrianSync {
 			if (this.options.readOnly) {
 				const aside = await this.freeLocalPath(candidate);
 				this.log('warn', 'conflict.moved_aside', { path: candidate, aside });
-				await this.options.files.rename(candidate, aside);
+				await this.renameFile(candidate, aside);
 				this.candidates.set(foldPath(aside), aside);
 				return null;
 			}
@@ -511,7 +520,7 @@ export class BrianSync {
 			// Two pages had the same name; the server has settled it, so this one steps aside.
 			const aside = await this.freeLocalPath(other.path);
 			this.log('warn', 'conflict.same_name', { path: other.path, aside });
-			await this.options.files.rename(other.path, aside);
+			await this.renameFile(other.path, aside);
 			this.repath(other, aside);
 			other.moved = true;
 			this.pending.add(other.id);
@@ -859,7 +868,7 @@ export class BrianSync {
 	private async settle(page: Page, header: Record<string, unknown>): Promise<void> {
 		const path = header.path;
 		if (typeof path === 'string' && path !== page.path && safePath(path)) {
-			await this.options.files.rename(page.path, path);
+			await this.renameFile(page.path, path);
 			this.repath(page, path);
 		}
 		await this.save(page);
@@ -874,6 +883,29 @@ export class BrianSync {
 		// After applying: a remote update with this client's own edits would otherwise make Yjs pick a new id.
 		if (this.client) doc.clientID = this.client;
 		return doc;
+	}
+
+	/** Renames a file, remembering it so its report back from the app is recognised (see `ownRenames`). */
+	private async renameFile(from: string, to: string): Promise<void> {
+		if ((await this.options.files.read(from)) === null) return; // No file, so no rename and no report.
+		const key = renameKey(from, to);
+		this.ownRenames.set(key, (this.ownRenames.get(key) ?? 0) + 1);
+		try {
+			await this.options.files.rename(from, to);
+		} catch (error) {
+			this.takeOwnRename(from, to);
+			throw error;
+		}
+	}
+
+	/** True, once, for the report of a rename this engine made. */
+	private takeOwnRename(from: string, to: string): boolean {
+		const key = renameKey(from, to);
+		const count = this.ownRenames.get(key);
+		if (!count) return false;
+		if (count > 1) this.ownRenames.set(key, count - 1);
+		else this.ownRenames.delete(key);
+		return true;
 	}
 
 	private byPath(path: string): Page | undefined {
@@ -912,6 +944,10 @@ export class BrianSync {
 		this.chain = result.catch(() => undefined);
 		return result;
 	}
+}
+
+function renameKey(from: string, to: string): string {
+	return `${foldPath(from)}\n${foldPath(to)}`;
 }
 
 /** Only plain relative paths inside the brian's folder: no "..", no leading "/" or ".", no backslashes. */
