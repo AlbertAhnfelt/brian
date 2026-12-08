@@ -11,6 +11,8 @@ class Files implements LocalFiles {
 	typing = new Set<string>();
 	/** When each file last changed; files set directly in a test count as changed now. */
 	mtimes = new Map<string, number>();
+	/** Like Obsidian's "rename" event, which also fires for renames the engine makes itself. */
+	onRename: ((from: string, to: string) => void) | null = null;
 	async list() {
 		return [...this.files.keys()];
 	}
@@ -28,6 +30,7 @@ class Files implements LocalFiles {
 		this.files.set(to, text);
 		this.mtimes.set(to, this.mtimes.get(from) ?? Date.now());
 		this.mtimes.delete(from);
+		this.onRename?.(from, to);
 	}
 	async remove(path: string) {
 		this.files.delete(path);
@@ -121,9 +124,13 @@ class Device {
 			clockSkewMs: 0,
 			log: (_level, event) => this.events.push(event)
 		});
+		const engine = this.engine;
+		// Not awaited, as in the plugin: the event fires while the engine is still mid-step.
+		this.files.onRename = (from, to) => void engine.fileRenamed(from, to);
 		await this.engine.start();
 	}
 	async stop() {
+		this.files.onRename = null;
 		await this.engine?.stop();
 		this.engine = null;
 	}
@@ -391,6 +398,28 @@ describe('the sync engine, with devices against the real server', () => {
 		await quiet(a, b);
 		const expected = { 'idea.md': 'from a\nfrom b' };
 		for (const device of [a, b]) expect(Object.fromEntries(notes(device).map((path) => [path, device.files.files.get(path)]))).toEqual(expected);
+	});
+
+	it("doesn't take its own renames for the user's when a catch-up moves a page and puts another at its name", async () => {
+		const token = await user('ann');
+		const [a, b] = [new Device(token), new Device(token)];
+		await a.start();
+		await b.start();
+		const names = ['TODO', 'Results', 'Decisions'];
+		for (const name of names) await a.save(`fs/${name}.md`, `old ${name}`);
+		await quiet(a, b);
+		await a.stop();
+		// While a is offline, b renames each page aside and starts a new one under its name.
+		for (const name of names) await b.files.rename(`fs/${name}.md`, `fs/${name} 2.md`);
+		for (const name of names) await b.save(`fs/${name}.md`, `new ${name}`);
+		await quiet(b);
+		await a.start();
+		await quiet(a, b);
+		await quiet(a, b);
+		const expected = Object.fromEntries(names.flatMap((name) => [[`fs/${name} 2.md`, `old ${name}`], [`fs/${name}.md`, `new ${name}`]]));
+		for (const device of [a, b]) expect(Object.fromEntries(notes(device).map((path) => [path, device.files.files.get(path)]))).toEqual(expected);
+		const listed = (await tool(token, 'list', { prefix: 'fs/' })).text.split('\n').sort();
+		expect(listed).toEqual(Object.keys(expected).sort());
 	});
 });
 
