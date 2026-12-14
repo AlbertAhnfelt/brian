@@ -42,6 +42,26 @@ describe('moving brian/ to subbrians/', () => {
 		expect(await runInDurableObject(env.VAULT.getByName(ann.user.id), (vault) => vault.adoptSubbrians())).toBe(0);
 	});
 
+	it('takes in pages written to brian/ after the move, as when an older server ran for a while', async () => {
+		const fay = await person('fay');
+		await tool(fay.token, 'write_page', { path: `subbrians/${fay.name}/log.md`, content: 'moved long ago' });
+		await tool(fay.token, 'list', { prefix: '' });
+		// An older server comes back and an agent writes the old way, once to a name that's taken.
+		await runInDurableObject(env.VAULT.getByName(fay.user.id), (vault) => {
+			vault.write(`brian/${fay.name}/later.md`, 'written during the rollback');
+			vault.write(`brian/${fay.name}/log.md`, 'the old server\'s copy');
+		});
+		await tool(fay.token, 'list', { prefix: '' });
+		expect(await pageText(fay.token, `subbrians/${fay.name}/later.md`)).toBe('written during the rollback');
+		expect(await pageText(fay.token, `subbrians/${fay.name}/log.md`)).toBe('moved long ago');
+		expect(await pageText(fay.token, `subbrians/${fay.name}/log 2.md`)).toBe('the old server\'s copy');
+		const left = await runInDurableObject(env.VAULT.getByName(fay.user.id), (_, state) =>
+			state.storage.sql.exec(`SELECT COUNT(*) AS n FROM pages WHERE substr(fold, 1, 6) = 'brian/'`).one().n
+		);
+		expect(left).toBe(0);
+		expect(await runInDurableObject(env.VAULT.getByName(fay.user.id), (vault) => vault.adoptSubbrians())).toBe(0);
+	});
+
 	it('sends agents that still use brian/ to the same pages', async () => {
 		const bo = await person('bo');
 		await tool(bo.token, 'write_page', { path: 'subbrians/BRIAN.md', content: 'about bo' });

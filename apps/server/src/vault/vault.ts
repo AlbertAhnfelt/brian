@@ -593,27 +593,35 @@ export class Vault extends DurableObject<Env> {
 	}
 
 	/**
-	 * Personal brians only, once: moves the agents' folder from brian/ to subbrians/, as one change,
-	 * so every device follows it like any folder move. A folder of the user's own already called
-	 * subbrians/ steps aside first, to "subbrians 2/". Trashed pages follow too, so restoring one
-	 * puts it back where it belongs. Returns how many pages moved; 0 once done, or with nothing to move.
+	 * Personal brians only: moves the agents' folder from brian/ to subbrians/, as one change, so
+	 * every device follows it like any folder move. Trashed pages follow too, so restoring one puts
+	 * it back where it belongs. Returns how many pages moved, 0 with nothing to move.
+	 *
+	 * The first time, a folder of the user's own already called subbrians/ steps aside to
+	 * "subbrians 2/". After that, pages that still turn up under brian/ (written while an older
+	 * server ran, after a rollback) join subbrians/, a page whose name is taken there as "name 2.md".
+	 * While agents' brian/ paths lead to subbrians/ (`current` in router.ts), brian/ is the old name,
+	 * not a folder of its own: this and that go away together. Otherwise it's one index lookup.
 	 * Subbrians hold paths inside their folder, so they never call this.
 	 */
 	adoptSubbrians(): number {
-		if (this.sql.exec<{ value: number }>(`SELECT value FROM meta WHERE key = 'subbrians'`).toArray()[0]?.value === 1) return 0;
+		const first = this.sql.exec<{ value: number }>(`SELECT value FROM meta WHERE key = 'subbrians'`).toArray()[0]?.value !== 1;
+		const legacy = foldPath(`${LEGACY_FOLDER}/`);
+		// fold is indexed: the range is every path under brian/ ("/" + 1 is "0").
+		const left = () => this.sql.exec(`SELECT 1 FROM pages WHERE fold >= ?1 AND fold < ?2 LIMIT 1`, legacy, `${legacy.slice(0, -1)}0`).toArray().length > 0;
+		if (!first && !left()) return 0;
 		return this.commit(() => {
 			const under = (folder: string) =>
 				this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM pages WHERE substr(fold, 1, length(?1)) = ?1`, foldPath(`${folder}/`)).one().n;
 			let moved = 0;
-			if (under(LEGACY_FOLDER)) {
-				if (under(SUBBRIANS)) {
+			if (left()) {
+				if (first && under(SUBBRIANS)) {
 					let n = 2;
 					while (under(`${SUBBRIANS} ${n}`)) n++;
 					this.moveFolderInside(SUBBRIANS, `${SUBBRIANS} ${n}`, BRIAN, false);
 				}
-				moved = this.moveFolderInside(LEGACY_FOLDER, SUBBRIANS, BRIAN, false).length;
+				moved = this.moveFolderInside(LEGACY_FOLDER, SUBBRIANS, BRIAN, !first).length;
 			}
-			const legacy = `${LEGACY_FOLDER}/`;
 			this.sql.exec(
 				`UPDATE trash SET path = ?1 || substr(path, ?2) WHERE lower(substr(path, 1, ?3)) = ?4`,
 				`${SUBBRIANS}/`,
