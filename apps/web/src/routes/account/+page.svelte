@@ -112,6 +112,11 @@
 		<noscript><button class="button ghost small">Save</button></noscript>
 	</form>
 
+	{#if data.admin}
+		<h2>Analytics</h2>
+		<p><a href="/admin">Site analytics</a>: users, sign-ups and brians. Only admins see this.</p>
+	{/if}
+
 	<h2>Your data</h2>
 	<p><a href="/account/export" class="button ghost" data-sveltekit-reload>Export as zip</a></p>
 

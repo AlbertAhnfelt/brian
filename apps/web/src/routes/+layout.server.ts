@@ -1,3 +1,4 @@
+import { isAdmin } from '@brian/shared';
 import { env } from 'cloudflare:workers';
 import type { LayoutServerLoad } from './$types';
 
@@ -7,5 +8,5 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 	const invites = user?.username
 		? ((await env.DB.prepare('SELECT COUNT(*) AS n FROM invites WHERE user_id = ?').bind(user.id).first<number>('n')) ?? 0)
 		: 0;
-	return { user, invites };
+	return { user, invites, admin: isAdmin(env, user?.username) };
 };

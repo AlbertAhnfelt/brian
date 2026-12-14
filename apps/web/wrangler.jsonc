@@ -15,7 +15,8 @@
 	"preview_urls": false,
 
 	// "true" limits sign-in to the ALLOWED_EMAILS secret (comma-separated). Only dev is restricted.
-	"vars": { "RESTRICT_LOGIN": "false" },
+	// ADMINS: usernames (comma-separated) who may open /admin, the site analytics page.
+	"vars": { "RESTRICT_LOGIN": "false", "ADMINS": "albertahnfelt" },
 
 	// Rate limits per minute (src/hooks.server.ts): sign-in per IP, form posts per user.
 	// Generous locally; dev and prod have the real numbers.
@@ -31,7 +32,7 @@
 	"env": {
 		"dev": {
 			// Everything on the host goes here, except the OAuth/MCP paths routed to brian-server-dev.
-			"vars": { "RESTRICT_LOGIN": "true" },
+			"vars": { "RESTRICT_LOGIN": "true", "ADMINS": "albertahnfelt" },
 			"routes": [{ "pattern": "dev.mybrian.dev/*", "zone_name": "mybrian.dev" }],
 			"ratelimits": [
 				{ "name": "LOGIN_LIMITER", "namespace_id": "2011", "simple": { "limit": 30, "period": 60 } },
@@ -41,7 +42,7 @@
 			"services": [{ "binding": "SERVER", "service": "brian-server-dev", "entrypoint": "Account" }]
 		},
 		"prod": {
-			"vars": { "RESTRICT_LOGIN": "false" },
+			"vars": { "RESTRICT_LOGIN": "false", "ADMINS": "albertahnfelt" },
 			"routes": [{ "pattern": "mybrian.dev/*", "zone_name": "mybrian.dev" }],
 			"ratelimits": [
 				{ "name": "LOGIN_LIMITER", "namespace_id": "3011", "simple": { "limit": 30, "period": 60 } },
