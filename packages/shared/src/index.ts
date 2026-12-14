@@ -7,6 +7,7 @@ export * from './limits';
 export * from './reader';
 export * from './redirect';
 export * from './sessions';
+export * from './stats';
 export * from './templates';
 export * from './users';
 export * from './usernames';
