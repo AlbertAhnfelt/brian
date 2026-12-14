@@ -6,6 +6,7 @@ import { finishSignIn, refresh, register, SignedOut, startSignIn, type PendingSi
 import { VaultFiles } from './files';
 import { cannotInstall, otherSyncTool } from './guards';
 import { format, PluginLog, type LogFn } from './log';
+import { SubbriansPin } from './pin';
 import { IdbStore } from './store';
 
 interface Settings {
@@ -31,6 +32,8 @@ interface Settings {
 	 * at brian/, and are moved once, before anything syncs (see `adoptSubbrians`).
 	 */
 	layout: 'subbrians' | null;
+	/** Keep subbrians/ first in the file explorer (see SubbriansPin). */
+	pinSubbrians: boolean;
 }
 
 const DEFAULTS: Settings = {
@@ -43,7 +46,8 @@ const DEFAULTS: Settings = {
 	account: null,
 	roots: {},
 	syncedAt: {},
-	layout: null
+	layout: null,
+	pinSubbrians: true
 };
 
 /** How often, at most, the last-synced times are written to disk. */
@@ -91,6 +95,7 @@ export default class BrianPlugin extends Plugin {
 	private refreshing: Promise<Tokens> | null = null;
 	logbook!: PluginLog;
 	log: LogFn = () => undefined;
+	pin!: SubbriansPin;
 
 	async onload(): Promise<void> {
 		this.logbook = new PluginLog(this.app.vault.adapter, `${this.manifest.dir}/log.jsonl`);
@@ -131,6 +136,11 @@ export default class BrianPlugin extends Plugin {
 			if (document.visibilityState === 'visible' && Date.now() - this.lastSync > 10_000) void this.syncNow();
 		});
 		this.registerDomEvent(window, 'online', () => void this.syncNow());
+		// subbrians/ first in the file list. The explorer can be opened, closed or moved at any time.
+		this.pin = new SubbriansPin(this.app, this.log);
+		this.app.workspace.onLayoutReady(() => this.pin.apply(this.settings.pinSubbrians));
+		this.registerEvent(this.app.workspace.on('layout-change', () => this.pin.apply(this.settings.pinSubbrians)));
+		this.register(() => this.pin.remove());
 		// Files are only all known once the layout is ready; events before that are the vault loading.
 		this.app.workspace.onLayoutReady(() => void this.start());
 		this.render();
@@ -931,6 +941,17 @@ class BrianSettingTab extends PluginSettingTab {
 		notes.createEl('li', {
 			text: `Everything Brian adds lives in the ${SUBBRIANS_DIR} folder. Subbrians, the folders you share with friends, are inside it: you can rename them, and deleting one only removes it here.`
 		});
+
+		new Setting(containerEl)
+			.setName(`Keep ${SUBBRIANS_DIR} at the top`)
+			.setDesc(`Shows the ${SUBBRIANS_DIR} folder first in the file list, whatever order you sort by. Nothing moves on disk.`)
+			.addToggle((toggle) =>
+				toggle.setValue(plugin.settings.pinSubbrians).onChange(async (value) => {
+					plugin.settings.pinSubbrians = value;
+					await plugin.saveSettings();
+					plugin.pin.apply(value);
+				})
+			);
 
 		new Setting(containerEl).setName('Log').setHeading();
 		new Setting(containerEl)
