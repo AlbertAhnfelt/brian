@@ -104,7 +104,9 @@ export default class BrianPlugin extends Plugin {
 		this.registerObsidianProtocolHandler('brian-auth', (params) => void this.completeSignIn(params));
 		this.addCommand({ id: 'sign-in', name: 'Sign in', callback: () => void this.signIn() });
 		this.addCommand({ id: 'sign-out', name: 'Sign out and stop syncing', callback: () => void this.signOut() });
-		this.addCommand({ id: 'sync-now', name: 'Sync now', callback: () => void this.syncNow() });
+		this.addCommand({ id: 'sync-now', name: 'Sync now', callback: () => void this.refreshNow('command') });
+		// One tap away on desktop (left ribbon) and on phones (the ribbon menu).
+		this.addRibbonIcon('refresh-cw', 'Brian: sync now', () => void this.refreshNow('ribbon'));
 		this.addCommand({ id: 'reconnect', name: 'Reconnect', callback: () => void this.restart() });
 
 		this.registerEvent(
@@ -313,6 +315,31 @@ export default class BrianPlugin extends Plugin {
 		if (!this.running.size) return this.start();
 		await this.reconcile();
 		await Promise.all([...this.running.values()].map((r) => r.engine.syncNow().catch(() => undefined)));
+	}
+
+	/**
+	 * The refresh button: syncs now, and when sync is stuck (couldn't start, or a connection is
+	 * offline) starts it again from scratch. Signed out, it opens the settings to sign in.
+	 */
+	async refreshNow(from: 'ribbon' | 'command'): Promise<void> {
+		if (!this.settings.tokens || this.paused) {
+			this.log('info', 'refresh.signed_out', { from });
+			new Notice('Brian: sign in to sync.');
+			return this.openSettings();
+		}
+		const stuck = !!this.problem || [...this.running.values()].some((r) => r.status.state === 'offline');
+		this.log('info', 'refresh.clicked', { from, stuck, problem: this.problem });
+		new Notice(stuck ? 'Brian: reconnecting…' : 'Brian: syncing…', 2_000);
+		try {
+			if (stuck) {
+				this.lastSync = Date.now();
+				await this.restart();
+			} else await this.syncNow();
+		} catch (error) {
+			this.log('warn', 'refresh.failed', { from, reason: (error as Error).message });
+		}
+		this.render();
+		new Notice(this.problem ? `Brian isn't syncing. ${this.problem}` : this.summary(), this.problem ? 10_000 : 3_000);
 	}
 
 	private async start(): Promise<void> {
