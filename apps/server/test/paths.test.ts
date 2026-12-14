@@ -47,7 +47,7 @@ describe('safeNext', () => {
 
 	it.each([null, '', 'https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)', '/\t/evil.com', '/\n/evil.com', '/\\evil.com', '/%2F/evil.com'.replace('%2F', '/')])(
 		'falls back for %j',
-		(next) => expect(safeNext(next)).toBe('/connect')
+		(next) => expect(safeNext(next)).toBe('/start')
 	);
 });
 

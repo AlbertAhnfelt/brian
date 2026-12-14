@@ -8,7 +8,7 @@
 	const brian = $derived(data.shelf.kind === 'brian' ? data.shelf : null);
 	const name = $derived(brian?.name ?? '');
 	const title = $derived(data.page ? `${displayName(data.page.path)} · ${name}` : data.folder ? `${displayName(data.folder)} · ${name}` : name);
-	const description = $derived(data.page?.description || `${name}, a brian of shared notes. Read it here, or sync it to your own Brian.`);
+	const description = $derived(data.page?.description || `${name}, a subbrian of shared notes. Read it here, or sync it to your own Brian.`);
 	const canonical = $derived(route.url.origin + route.url.pathname);
 </script>
 
@@ -30,10 +30,10 @@
 	{#snippet banner()}
 		{#if brian && brian.role === null}
 			<div class="banner">
-				<p>A public brian. Sync to it to get it in your Brian as a read-only folder in <code>brian/</code>, kept up to date.</p>
+				<p>A public subbrian. Sync to it to get it in your Brian as a read-only folder in <code>subbrians/</code>, kept up to date.</p>
 				{#if data.signedIn}
 					<form method="post" action="/b/{brian.id}?/join">
-						<button class="button">Sync to this brian</button>
+						<button class="button">Sync to this subbrian</button>
 					</form>
 				{:else}
 					<a class="button" href="/login?next={encodeURIComponent(`/b/${brian.id}`)}">Log in to sync</a>
@@ -41,7 +41,7 @@
 			</div>
 		{:else if brian}
 			<p class="member">
-				You're {brian.role === 'owner' ? 'the owner' : `a ${brian.role}`} of this {brian.visibility} brian. <a href="/b/{brian.id}">Members and settings</a>
+				You're {brian.role === 'owner' ? 'the owner' : `a ${brian.role}`} of this {brian.visibility} subbrian. <a href="/b/{brian.id}">Members and settings</a>
 			</p>
 		{/if}
 	{/snippet}

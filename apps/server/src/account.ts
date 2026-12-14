@@ -1,7 +1,7 @@
 import { getOAuthApi } from '@cloudflare/workers-oauth-provider';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { oauthOptions } from './oauth';
-import type { AccountRpc, ActivityFilter, ActivityPage, ReaderHit, ReaderView, BrianSummary, BrianView, Connection, DeletedBrian, Invite, Invited, Outcome, Person, Role, Visibility } from '@brian/shared';
+import { subbrianDir, type AccountRpc, type ActivityFilter, type ActivityPage, type ReaderHit, type ReaderView, type BrianSummary, type BrianView, type Connection, type DeletedBrian, type Invite, type Invited, type Outcome, type Person, type Role, type Visibility } from '@brian/shared';
 import * as activity from './brian/activity';
 import * as friends from './brian/friends';
 import * as members from './brian/members';
@@ -32,20 +32,20 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 	}
 
 	/**
-	 * The personal brian with its trash, plus every shared brian the user is in, under
-	 * brian/<mount>/, without theirs: a shared trash holds pages other members deleted.
+	 * The personal brian with its trash, plus every subbrian the user is in, under
+	 * subbrians/<mount>/, without theirs: a shared trash holds pages other members deleted.
 	 */
 	async exportPages(userId: string): Promise<ExportedPage[]> {
-		const pages = await this.env.VAULT.getByName(userId).exportAll();
+		const pages = await (await members.personalVault(this.env, userId)).exportAll();
 		for (const brian of await members.membershipsOf(this.env.DB, userId)) {
 			const shared = await this.env.VAULT.getByName(brian.id).exportAll(false);
-			pages.push(...shared.map((page) => ({ ...page, path: `brian/${brian.mount}/${page.path}` })));
+			pages.push(...shared.map((page) => ({ ...page, path: subbrianDir(brian.mount) + page.path })));
 		}
 		return pages;
 	}
 
 	/**
-	 * Revokes every connected app, erases the personal brian and the brians the user owns, and
+	 * Revokes every connected app, erases the personal brian and the subbrians the user owns, and
 	 * leaves the others. The website deletes the user rows.
 	 */
 	async deleteAccount(userId: string): Promise<void> {
@@ -56,7 +56,7 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		await this.env.VAULT.getByName(userId).destroy();
 	}
 
-	/** After the username is chosen: writes the starting brian/BRIAN.md. */
+	/** After the username is chosen: writes the starting subbrians/BRIAN.md. */
 	setUp(userId: string): Promise<void> {
 		return members.setUp(this.env, userId);
 	}

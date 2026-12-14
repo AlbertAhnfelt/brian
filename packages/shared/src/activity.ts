@@ -1,7 +1,7 @@
 /** What happened to pages (recorded by each brian's Durable Object). */
 export type PageAction = 'create' | 'edit' | 'move' | 'delete' | 'restore';
 
-/** What happened to a shared brian itself (recorded in D1). */
+/** What happened to a subbrian itself (recorded in D1). */
 export type BrianAction =
 	| 'brian.create'
 	| 'brian.rename'
@@ -33,7 +33,7 @@ export interface ActivityEntry {
 	/** What they used: "Claude", "Obsidian", "website"… Self-declared by apps, so only a label. */
 	app: string;
 	action: ActivityAction;
-	/** The shared brian it happened in, or null for the user's own brian. */
+	/** The subbrian it happened in, or null for the user's own brian. */
 	brian: { id: string; name: string } | null;
 	/** Page changes: the page as it's shown in the user's Brian, or the folder holding them all when `count` > 1. */
 	path?: string;
@@ -50,7 +50,7 @@ export interface ActivityEntry {
 }
 
 export interface ActivityFilter {
-	/** A shared brian's id, or "personal" for the user's own brian. */
+	/** A subbrian's id, or "personal" for the user's own brian. */
 	brian?: string;
 	/** A username. */
 	person?: string;

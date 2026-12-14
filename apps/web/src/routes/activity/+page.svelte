@@ -11,7 +11,7 @@
 	const a = (role: string | null | undefined) => (role === 'editor' ? 'an editor' : 'a viewer');
 	const pages = (e: ActivityEntry, verb: string, where = 'in'): Part[] =>
 		e.count && e.count > 1
-			? [{ text: `${verb} ${e.count} pages ${where} ` }, e.path ? { code: e.path } : { text: 'the top of the brian' }]
+			? [{ text: `${verb} ${e.count} pages ${where} ` }, e.path ? { code: e.path } : { text: 'the top level' }]
 			: [{ text: `${verb} ` }, { code: e.path ?? '' }];
 
 	function sentence(e: ActivityEntry): Part[] {
@@ -84,8 +84,8 @@
 <article>
 	<h1>Activity</h1>
 	<p>
-		Who changed what in your Brian and in the shared brians you're in: you, your friends, and the agents you all use. You can undo deletes,
-		moves, new pages and changes to brians. Edits can't be undone: Brian doesn't keep a page's earlier text.
+		Who changed what in your Brian and in the subbrians you're in: you, your friends, and the agents you all use. You can undo deletes,
+		moves, new pages and changes to subbrians. Edits can't be undone: Brian doesn't keep a page's earlier text.
 	</p>
 
 	<form method="get" class="filters">

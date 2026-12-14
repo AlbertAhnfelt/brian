@@ -7,15 +7,15 @@ const TYPING_MS = 2500;
 
 /**
  * One brian's markdown files in the vault. The personal brian's root is the vault root, minus the
- * folders where shared brians are mounted; a shared brian's root is brian/<mount>/. Files and
+ * folders where subbrians are mounted; a subbrian's root is subbrians/<mount>/. Files and
  * folders starting with a dot (.obsidian, .trash) are never synced.
  */
 export class VaultFiles implements LocalFiles {
 	constructor(
 		private app: App,
-		/** "" or "brian/<mount>/". Changes when the user renames a shared brian's folder. */
+		/** "" or "subbrians/<mount>/". Changes when the user renames a subbrian's folder. */
 		public root: string,
-		/** Folders inside the root that belong to other brians ("brian/acme/"). */
+		/** Folders inside the root that belong to subbrians ("subbrians/acme/"). */
 		private excluded: () => string[],
 		/** Vault path → time of the last keystroke in it. */
 		private typing: Map<string, number>

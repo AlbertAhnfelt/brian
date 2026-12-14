@@ -15,7 +15,7 @@ export interface ReaderPage {
 	links: Record<string, string | null>;
 }
 
-/** What is being read: the signed-in user's whole Brian, or one shared brian on its own. */
+/** What is being read: the signed-in user's whole Brian, or one subbrian on its own. */
 export type ReaderShelf =
 	| { kind: 'mine'; username: string }
 	| {

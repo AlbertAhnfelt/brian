@@ -13,18 +13,18 @@
 	the apps you connect. That permission ends when you delete it.
 </p>
 
-<h2>Shared brians</h2>
+<h2>Subbrians</h2>
 <p>
-	When you put something in a shared brian, every member can read it, and editors can change or delete
-	it. Only share what you have the right to share. The owner decides who's in a brian, and deleting it
-	erases it for everyone. If you leave or are removed, the brian disappears from your Brian and your
+	When you put something in a subbrian, every member can read it, and editors can change or delete
+	it. Only share what you have the right to share. The owner decides who's in a subbrian, and deleting it
+	erases it for everyone. If you leave or are removed, the subbrian disappears from your Brian and your
 	devices (the Obsidian plugin moves its folder to your trash).
 </p>
 
 <h2>Connected apps act for you</h2>
 <p>
 	When you connect an app like Claude, ChatGPT or the Obsidian plugin, it can read, change and delete
-	pages in your Brian and in the shared brians you can edit.
+	pages in your Brian and in the subbrians you can edit.
 	Only connect apps you trust. You're responsible for what they do with that access.
 </p>
 

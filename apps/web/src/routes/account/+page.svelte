@@ -19,13 +19,13 @@
 
 	<h2>Username</h2>
 	{#if data.user?.username}
-		<p><strong class="ink">{data.user.username}</strong> · names your brian and the <code>brian/{data.user.username}/</code> folder.</p>
+		<p><strong class="ink">{data.user.username}</strong> · names your Brian and your agents' folder, <code>subbrians/{data.user.username}/</code>.</p>
 	{:else}
 		<p>You haven't picked one yet. <a href="/welcome?next=/account">Pick a username</a> to finish setting up your Brian.</p>
 	{/if}
 
 	<h2>Friends</h2>
-	<p>Find someone by their exact username or email address. Friends are easy to add to your shared brians.</p>
+	<p>Find someone by their exact username or email address. Friends are easy to add to your subbrians.</p>
 	<form method="get" class="search" data-sveltekit-keepfocus data-sveltekit-noscroll>
 		<input name="q" value={data.query} placeholder="username or email" autocapitalize="none" spellcheck="false" />
 		<button class="button ghost">Search</button>
@@ -96,18 +96,18 @@
 			{/each}
 		</ul>
 	{:else}
-		<p class="muted">No apps yet. <a href="/connect">Connect one.</a></p>
+		<p class="muted">No apps yet. <a href="/start#agents">Connect one.</a></p>
 	{/if}
 
 	<h2>What agents can do</h2>
 	<p>
 		Connected apps can always read and write your pages. With this on, they can also do what you can on
-		<a href="/brians">Brians</a>: create shared brians, invite people, change or remove members, and delete brians (to the trash, for 30 days).
+		<a href="/subbrians">Subbrians</a>: create subbrians, invite people, change or remove members, and delete subbrians (to the trash, for 30 days).
 	</p>
 	<form method="post" action="?/agents" use:enhance class="switch">
 		<label class="choice">
 			<input type="checkbox" name="allowed" checked={data.agentsManageBrians} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
-			Let agents create, share and delete brians
+			Let agents create, share and delete subbrians
 		</label>
 		<noscript><button class="button ghost small">Save</button></noscript>
 	</form>

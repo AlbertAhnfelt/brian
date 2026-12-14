@@ -34,15 +34,15 @@ export interface AccountRpc {
 	exportPages(userId: string): Promise<ExportedPage[]>;
 	deleteAccount(userId: string): Promise<void>;
 
-	/** Starts the user's Brian once they have a username (writes brian/BRIAN.md if missing). */
+	/** Starts the user's Brian once they have a username (writes subbrians/BRIAN.md if missing). */
 	setUp(userId: string): Promise<void>;
 
-	// Shared brians. Every call acts as `userId` and checks that user's role itself.
+	// Subbrians. Every call acts as `userId` and checks that user's role itself.
 	brians(userId: string): Promise<BrianSummary[]>;
 	viewBrian(userId: string, brianId: string): Promise<BrianView | null>;
 	createBrian(userId: string, name: string, visibility: Visibility): Promise<Outcome<BrianSummary>>;
 	setVisibility(userId: string, brianId: string, visibility: Visibility): Promise<Outcome>;
-	/** Renames the brian, and every member's folder with it (brian/<name>/). Owner only. Returns the new name. */
+	/** Renames the brian, and every member's folder with it (subbrians/<name>/). Owner only. Returns the new name. */
 	renameBrian(userId: string, brianId: string, name: string): Promise<Outcome<string>>;
 	/**
 	 * The owner invites someone by username or email address. They become a member only when they
@@ -67,7 +67,7 @@ export interface AccountRpc {
 	/** Brings a brian back from the trash, with its members. Owner only. */
 	restoreBrian(userId: string, brianId: string): Promise<Outcome<BrianSummary>>;
 
-	/** Who changed what, newest first, in the user's brian and the shared brians they're in. */
+	/** Who changed what, newest first, in the user's brian and the subbrians they're in. */
 	activity(userId: string, filter?: ActivityFilter): Promise<ActivityPage>;
 	/** Undoes one Activity entry (by its `key`). The message says what was done. */
 	undo(userId: string, key: string): Promise<Outcome<string>>;
@@ -83,8 +83,8 @@ export interface AccountRpc {
 	removeFriend(userId: string, username: string): Promise<Outcome>;
 
 	/**
-	 * Reading on the website. `brianId` null reads the user's whole Brian (shared brians in
-	 * brian/<mount>/); a brian ID reads that brian alone, for its members, or for anyone when it's
+	 * Reading on the website. `brianId` null reads the user's whole Brian (subbrians in
+	 * subbrians/<mount>/); a brian ID reads that brian alone, for its members, or for anyone when it's
 	 * public: `userId` is null for someone not signed in. `path` is a page ("notes/idea.md") or a
 	 * folder ("notes", "" for the root). Null when there's nothing there or the reader may not see it.
 	 */

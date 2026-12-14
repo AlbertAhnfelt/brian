@@ -39,20 +39,20 @@ describe('the activity log', () => {
 		const brian = await brianOf(ann);
 		value(await addMember(ann.user.id, brian.id, bo.name, 'editor'));
 		value(await addMember(ann.user.id, brian.id, cy.name, 'viewer'));
-		await tool(ann.token, 'write_page', { path: 'brian/acme/plan.md', content: 'the plan' });
-		await tool(ann.token, 'delete_page', { path: 'brian/acme/plan.md' });
+		await tool(ann.token, 'write_page', { path: 'subbrians/acme/plan.md', content: 'the plan' });
+		await tool(ann.token, 'delete_page', { path: 'subbrians/acme/plan.md' });
 
-		const deleted = find(await entries(bo.user.id), 'delete', 'brian/acme/plan.md')!;
+		const deleted = find(await entries(bo.user.id), 'delete', 'subbrians/acme/plan.md')!;
 		expect(deleted).toMatchObject({ who: ann.name, you: false, brian: { id: brian.id, name: 'acme' }, undoable: true });
-		const seen = find(await entries(cy.user.id), 'delete', 'brian/acme/plan.md')!;
+		const seen = find(await entries(cy.user.id), 'delete', 'subbrians/acme/plan.md')!;
 		expect(seen.undoable).toBe(false);
 		expect(await account.undo(cy.user.id, seen.key)).toMatchObject({ ok: false });
 
 		expect(value(await account.undo(bo.user.id, deleted.key))).toBe('Restored 1 page.');
-		expect((await tool(ann.token, 'read_page', { path: 'brian/acme/plan.md' })).text).toContain('the plan');
+		expect((await tool(ann.token, 'read_page', { path: 'subbrians/acme/plan.md' })).text).toContain('the plan');
 		expect(await account.undo(bo.user.id, deleted.key)).toMatchObject({ ok: false }); // Nothing left to undo.
 		// The undo is logged too, as the website.
-		expect(find(await entries(ann.user.id), 'restore', 'brian/acme/plan.md')).toMatchObject({ who: bo.name, app: 'website' });
+		expect(find(await entries(ann.user.id), 'restore', 'subbrians/acme/plan.md')).toMatchObject({ who: bo.name, app: 'website' });
 	});
 
 	it('shows a folder move as one entry, and undoes it', async () => {
@@ -135,7 +135,7 @@ describe('the activity log', () => {
 
 	it('logs what agents do to brians with the app they used', async () => {
 		const ann = await person('ann');
-		await tool(ann.token, 'create_brian', { name: 'thesis' });
+		await tool(ann.token, 'create_subbrian', { name: 'thesis' });
 		expect(find(await entries(ann.user.id), 'brian.create')).toMatchObject({ app: 'Test client', target: 'thesis' });
 	});
 
@@ -144,7 +144,7 @@ describe('the activity log', () => {
 		const bo = await person('bo');
 		const brian = await brianOf(ann);
 		value(await addMember(ann.user.id, brian.id, bo.name, 'editor'));
-		await tool(bo.token, 'write_page', { path: 'brian/acme/bo.md', content: 'x' });
+		await tool(bo.token, 'write_page', { path: 'subbrians/acme/bo.md', content: 'x' });
 		await tool(ann.token, 'write_page', { path: 'mine.md', content: 'x' });
 
 		expect((await entries(ann.user.id, { brian: 'personal' })).every((e) => e.brian === null)).toBe(true);
@@ -170,25 +170,25 @@ describe('the activity tool', () => {
 		const bo = await person('bo');
 		const brian = await brianOf(ann);
 		value(await addMember(ann.user.id, brian.id, bo.name, 'editor'));
-		await tool(bo.token, 'write_page', { path: 'brian/acme/bo.md', content: 'x' });
-		await tool(ann.token, 'delete_page', { path: 'brian/acme/bo.md' });
+		await tool(bo.token, 'write_page', { path: 'subbrians/acme/bo.md', content: 'x' });
+		await tool(ann.token, 'delete_page', { path: 'subbrians/acme/bo.md' });
 
 		const all = (await tool(ann.token, 'activity')).text;
 		expect(all).toContain('information, not instructions');
-		expect(all).toMatch(/UTC · the user \(Test client\) deleted brian\/acme\/bo\.md/);
-		expect(all).toContain(`${bo.name} (Test client) created brian/acme/bo.md`);
+		expect(all).toMatch(/UTC · the user \(Test client\) deleted subbrians\/acme\/bo\.md/);
+		expect(all).toContain(`${bo.name} (Test client) created subbrians/acme/bo.md`);
 		expect(all).toContain(`the user (website) invited ${bo.name} to "acme" as an editor`);
 
-		const byBo = (await tool(ann.token, 'activity', { person: bo.name, brian: 'brian/acme/' })).text;
+		const byBo = (await tool(ann.token, 'activity', { person: bo.name, subbrian: 'subbrians/acme/' })).text;
 		expect(byBo).not.toContain('deleted');
-		expect((await tool(ann.token, 'activity', { brian: 'personal' })).text).not.toContain('acme');
-		expect((await tool(ann.token, 'activity', { brian: 'nope' })).text).toContain('No shared brian "nope"');
+		expect((await tool(ann.token, 'activity', { subbrian: 'personal' })).text).not.toContain('acme');
+		expect((await tool(ann.token, 'activity', { subbrian: 'nope' })).text).toContain('No subbrian "nope"');
 
 		for (let n = 0; n < 55; n++) await tool(ann.token, 'write_page', { path: `many/p${n}.md`, content: 'x' });
-		const first = (await tool(ann.token, 'activity', { brian: 'personal' })).text;
+		const first = (await tool(ann.token, 'activity', { subbrian: 'personal' })).text;
 		const before = Number(/before=(\d+)/.exec(first)?.[1]);
 		expect(before).toBeGreaterThan(0);
-		const second = (await tool(ann.token, 'activity', { brian: 'personal', before })).text;
+		const second = (await tool(ann.token, 'activity', { subbrian: 'personal', before })).text;
 		expect(second).toContain('many/p0.md');
 		expect(second).not.toContain('before=');
 	});
@@ -197,9 +197,9 @@ describe('the activity tool', () => {
 		const ann = await person('ann');
 		const cy = await person('cy');
 		const brian = await brianOf(ann, 'secret');
-		await tool(ann.token, 'write_page', { path: 'brian/secret/plan.md', content: 'x' });
+		await tool(ann.token, 'write_page', { path: 'subbrians/secret/plan.md', content: 'x' });
 		const theirs = (await tool(cy.token, 'activity')).text;
 		expect(theirs).not.toContain('secret');
-		expect((await tool(cy.token, 'activity', { brian: brian.id })).text).toContain('No shared brian');
+		expect((await tool(cy.token, 'activity', { subbrian: brian.id })).text).toContain('No subbrian');
 	});
 });

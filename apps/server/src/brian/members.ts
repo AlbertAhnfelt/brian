@@ -5,6 +5,8 @@ import {
 	NAME_RULES,
 	normalizeName,
 	personalBrianMd,
+	SUBBRIANS_DIR,
+	subbrianDir,
 	sharedBrianMd,
 	type BrianSummary,
 	type BrianView,
@@ -18,9 +20,10 @@ import {
 	type Visibility
 } from '@brian/shared';
 import { log as logEvent, reason } from '../log';
+import type { Vault } from '../vault/vault';
 
 /**
- * Shared brians and their members. Every function acts as `userId` and checks that user's role
+ * Subbrians and their members. Every function acts as `userId` and checks that user's role
  * before changing anything. Callers pass a user ID they have verified (an MCP token, or the
  * website's session over the service binding).
  */
@@ -32,12 +35,28 @@ const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
 const no = (message: string): { ok: false; message: string } => ({ ok: false, message });
 const done: Outcome = { ok: true, value: undefined };
 
-const NOT_FOUND = 'No such brian.';
+const NOT_FOUND = 'No such subbrian.';
+
+/**
+ * The user's personal brian, with its agents' folder moved from brian/ to subbrians/ first, once
+ * (see `Vault.adoptSubbrians`). Use it for anything that reads or writes the personal brian. When
+ * pages moved, the user's sync sockets close: devices reconnect, and plugins that don't know
+ * subbrians/ are refused then.
+ */
+export async function personalVault(env: Bindings, userId: string): Promise<DurableObjectStub<Vault>> {
+	const vault = env.VAULT.getByName(userId);
+	const moved = await vault.adoptSubbrians();
+	if (moved) {
+		logEvent('info', 'subbrians.adopted', { userId, pages: moved });
+		await closeSync(env, userId).catch((error) => logEvent('warn', 'subbrians.close_failed', { userId, reason: reason(error) }));
+	}
+	return vault;
+}
 
 /** What the website records as the app for changes made there. */
 export const WEBSITE = 'website';
 
-/** One thing that happened to a shared brian, for its Activity log. */
+/** One thing that happened to a subbrian, for its Activity log. */
 interface Logged {
 	targetUser?: string | null;
 	target?: string | null;
@@ -112,21 +131,21 @@ async function usernameOf(db: D1Database, userId: string): Promise<string | null
 }
 
 /**
- * A free folder name for a brian in this user's Brian: `name`, else `name-2`, `name-3`, …
+ * A free folder name for a subbrian in this user's Brian: `name`, else `name-2`, `name-3`, …
  * It must not be the user's own agent folder, another mount, or a folder already holding the
- * user's own pages under brian/.
+ * user's own pages under subbrians/.
  */
 async function pickMount(env: Bindings, userId: string, name: string, keep?: string): Promise<string | null> {
 	const username = await usernameOf(env.DB, userId);
 	if (!username) return null;
 	// `keep`: the folder the brian being moved has now, free for itself.
 	const taken = new Set((await membershipsOf(env.DB, userId)).map((m) => m.mount).filter((m) => m !== keep));
-	const personal = env.VAULT.getByName(userId);
+	const personal = await personalVault(env, userId);
 	for (let n = 1; n <= LIMITS.folderNameAttempts; n++) {
 		const suffix = n === 1 ? '' : `-${n}`;
 		const candidate = name.slice(0, 32 - suffix.length).replace(/-+$/, '') + suffix;
 		if (!isValidName(candidate) || candidate === username || taken.has(candidate)) continue;
-		const { folders, files } = await personal.list(`brian/${candidate}/`);
+		const { folders, files } = await personal.list(subbrianDir(candidate));
 		if (folders.length || files.length) continue;
 		return candidate;
 	}
@@ -140,9 +159,9 @@ async function roomForAnother(db: D1Database, userId: string): Promise<boolean> 
 
 /** Adds a membership with a free folder name. */
 async function insertMember(env: Bindings, brian: { id: string; name: string }, userId: string, role: Role): Promise<Outcome<string>> {
-	if (!(await roomForAnother(env.DB, userId))) return no(`A Brian can hold at most ${LIMITS.sharedBriansPerUser} shared brians.`);
+	if (!(await roomForAnother(env.DB, userId))) return no(`A Brian can hold at most ${LIMITS.sharedBriansPerUser} subbrians.`);
 	const mount = await pickMount(env, userId, brian.name);
-	if (!mount) return no('No free folder name for this brian. Choose a username first, or free up brian/ folders.');
+	if (!mount) return no(`No free folder name for this subbrian. Choose a username first, or free up folders in ${SUBBRIANS_DIR}.`);
 	try {
 		// Only into a brian that's live: one deleted meanwhile (while the folder name was chosen) takes no one.
 		const added = await env.DB.prepare(
@@ -161,7 +180,7 @@ async function insertMember(env: Bindings, brian: { id: string; name: string }, 
 
 export async function createBrian(env: Bindings, userId: string, input: string, visibility: Visibility, source = WEBSITE): Promise<Outcome<BrianSummary>> {
 	const name = normalizeName(input);
-	if (!isValidName(name)) return no(`Brian names are ${NAME_RULES}`);
+	if (!isValidName(name)) return no(`Subbrian names are ${NAME_RULES}`);
 	if (visibility !== 'private' && visibility !== 'public') return no('Unknown visibility.');
 	if (!(await usernameOf(env.DB, userId))) return no('Choose a username first.');
 	// Brians in the trash count too: restoring one must never take a user past the limit.
@@ -172,7 +191,7 @@ export async function createBrian(env: Bindings, userId: string, input: string, 
 		.bind(userId)
 		.first<number>('n');
 	if ((owned ?? 0) >= LIMITS.ownedBriansPerUser) {
-		return no(`You can own at most ${LIMITS.ownedBriansPerUser} shared brians, counting the ones in the trash. Delete one you don't need first.`);
+		return no(`You can own at most ${LIMITS.ownedBriansPerUser} subbrians, counting the ones in the trash. Delete one you don't need first.`);
 	}
 	const id = `b_${crypto.randomUUID()}`;
 	await env.DB.prepare('INSERT INTO brians (id, name, visibility) VALUES (?, ?, ?)').bind(id, name, visibility).run();
@@ -266,7 +285,7 @@ export async function invite(env: Bindings, userId: string, brianId: string, who
 		.bind(brianId)
 		.first<number>('n');
 	if ((open ?? 0) >= LIMITS.openInvitesPerBrian) {
-		return no(`A brian can have at most ${LIMITS.openInvitesPerBrian} invitations waiting for an answer. Take some back first.`);
+		return no(`A subbrian can have at most ${LIMITS.openInvitesPerBrian} invitations waiting for an answer. Take some back first.`);
 	}
 	const input = who.trim();
 	if (input.includes('@')) {
@@ -470,7 +489,7 @@ export async function leave(env: Bindings, userId: string, brianId: string, sour
 	const db = env.DB;
 	const mine = await membership(db, userId, brianId);
 	if (!mine) return no(NOT_FOUND);
-	if (mine.role === 'owner') return no("Owners can't leave their own brian. Delete it instead.");
+	if (mine.role === 'owner') return no("Owners can't leave their own subbrian. Delete it instead.");
 	await db.prepare('DELETE FROM members WHERE brian_id = ? AND user_id = ?').bind(brianId, userId).run();
 	await log(db, brianId, userId, source, 'brian.leave', { from: mine.role });
 	await kick(env, brianId, userId);
@@ -478,10 +497,10 @@ export async function leave(env: Bindings, userId: string, brianId: string, sour
 }
 
 /**
- * The owner renames a shared brian (from the website, an agent, or by renaming its folder in
- * Obsidian). The brian takes the new name and every member's folder moves to brian/<name>/: one
+ * The owner renames a subbrian (from the website, an agent, or by renaming its folder in
+ * Obsidian). The brian takes the new name and every member's folder moves to subbrians/<name>/: one
  * name for everyone. The owner's own folder must be free, or nothing changes; a member whose
- * brian/<name>/ is taken in their Brian gets the next free name (<name>-2, …). Members' devices are
+ * subbrians/<name>/ is taken in their Brian gets the next free name (<name>-2, …). Members' devices are
  * told at once, so Obsidian moves the folder; agents find it there on their next call. Returns the
  * owner's new folder (the new name).
  */
@@ -490,13 +509,13 @@ export async function renameBrian(env: Bindings, userId: string, brianId: string
 	if (!mine) return no(NOT_FOUND);
 	if (mine.role !== 'owner') return no(`Only the owner of "${mine.name}" can rename it.`);
 	const name = normalizeName(input);
-	if (!isValidName(name)) return no(`Brian names are ${NAME_RULES}`);
+	if (!isValidName(name)) return no(`Subbrian names are ${NAME_RULES}`);
 	if (name === mine.name && name === mine.mount) return ok(name);
 	if (name !== mine.mount) {
 		if (name === (await usernameOf(env.DB, userId))) return no('That folder is where your agents keep their notes.');
-		if ((await membershipsOf(env.DB, userId)).some((m) => m.mount === name)) return no('Another shared brian already has that folder.');
-		const { folders, files } = await env.VAULT.getByName(userId).list(`brian/${name}/`);
-		if (folders.length || files.length) return no(`brian/${name}/ already holds notes of your own.`);
+		if ((await membershipsOf(env.DB, userId)).some((m) => m.mount === name)) return no('Another subbrian already has that folder.');
+		const { folders, files } = await (await personalVault(env, userId)).list(subbrianDir(name));
+		if (folders.length || files.length) return no(`${subbrianDir(name)} already holds notes of your own.`);
 	}
 	try {
 		await env.DB.batch([
@@ -504,7 +523,7 @@ export async function renameBrian(env: Bindings, userId: string, brianId: string
 			env.DB.prepare('UPDATE brians SET name = ? WHERE id = ?').bind(name, brianId)
 		]);
 	} catch (error) {
-		if (String(error).includes('UNIQUE')) return no('Another shared brian already has that folder.');
+		if (String(error).includes('UNIQUE')) return no('Another subbrian already has that folder.');
 		throw error;
 	}
 	if (mine.name !== name) await log(env.DB, brianId, userId, source, 'brian.rename', { target: name, from: mine.name });
@@ -626,13 +645,13 @@ export async function deletedBrians(db: D1Database, userId: string): Promise<Del
 export async function restoreBrian(env: Bindings, userId: string, brianId: string, source = WEBSITE): Promise<Outcome<BrianSummary>> {
 	const db = env.DB;
 	const trashed = (await deletedBrians(db, userId)).find((b) => b.id === brianId);
-	if (!trashed) return no('No such brian in your trash.');
+	if (!trashed) return no('No such subbrian in your trash.');
 	// Out of the trash first, and only while it's still in time: the purge never takes a live brian.
 	const back = await db
 		.prepare('UPDATE brians SET deleted_at = NULL WHERE id = ? AND deleted_at > ?')
 		.bind(brianId, now() - LIMITS.trashDays * DAY)
 		.run();
-	if (!back.meta.changes) return no('No such brian in your trash.');
+	if (!back.meta.changes) return no('No such subbrian in your trash.');
 	const rows = (
 		await db.prepare('SELECT user_id, role, mount FROM deleted_members WHERE brian_id = ?').bind(brianId).all<{ user_id: string; role: Role; mount: string }>()
 	).results;
@@ -709,7 +728,7 @@ async function destroyBrian(env: Bindings, brianId: string): Promise<void> {
 	]);
 }
 
-/** Whether the user's agents may create, share, change and delete brians (the switch on /account). */
+/** Whether the user's agents may create, share, change and delete subbrians (the switch on /account). */
 export async function agentsManageBrians(db: D1Database, userId: string): Promise<boolean> {
 	return (await db.prepare('SELECT agents_manage_brians FROM users WHERE id = ?').bind(userId).first<number>('agents_manage_brians')) === 1;
 }
@@ -719,15 +738,15 @@ export async function setAgentsManageBrians(db: D1Database, userId: string, allo
 }
 
 /**
- * Starts a new user's Brian once they have a username: writes brian/BRIAN.md unless it's
+ * Starts a new user's Brian once they have a username: writes subbrians/BRIAN.md unless it's
  * already there (e.g. from the Obsidian plugin). Never overwrites.
  */
 export async function setUp(env: Bindings, userId: string): Promise<void> {
 	const username = await usernameOf(env.DB, userId);
 	if (!username) return;
 	// A create-only write: it fails, harmlessly, if the page already exists.
-	await env.VAULT.getByName(userId)
-		.write('brian/BRIAN.md', personalBrianMd(username))
+	await (await personalVault(env, userId))
+		.write(`${SUBBRIANS_DIR}BRIAN.md`, personalBrianMd(username))
 		.catch((error: Error) => {
 			if (!/already exists/.test(error.message)) throw error;
 		});

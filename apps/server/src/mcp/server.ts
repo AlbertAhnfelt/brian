@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { getMcpAuthContext } from 'agents/mcp/server';
 import { env } from 'cloudflare:workers';
-import { appRecorded, formatBytes, LIMITS, setupNote, type ActivityEntry, type BrianSummary, type Outcome } from '@brian/shared';
+import { appRecorded, formatBytes, LIMITS, setupNote, SUBBRIANS_DIR, subbrianDir, type ActivityEntry, type BrianSummary, type Outcome } from '@brian/shared';
 import { z } from 'zod';
 import { activityOf } from '../brian/activity';
 import * as friends from '../brian/friends';
@@ -10,8 +10,8 @@ import { Brian, instructions } from '../brian/router';
 import { log } from '../log';
 import type { Props } from '../props';
 
-/** How a shared brian is named in tool output: "shared brian "acme", you're a viewer". */
-const label = (b: BrianSummary) => `shared brian "${b.name}", you're ${b.role === 'owner' ? 'the owner' : `a ${b.role}`}`;
+/** How a subbrian is named in tool output: "subbrian "acme", you're a viewer". */
+const label = (b: BrianSummary) => `subbrian "${b.name}", you're ${b.role === 'owner' ? 'the owner' : `a ${b.role}`}`;
 
 type Result = { content: { type: 'text'; text: string; annotations?: { audience?: ('user' | 'assistant')[]; priority?: number } }[]; isError?: boolean };
 
@@ -37,11 +37,11 @@ export async function createServer(): Promise<McpServer> {
 	// What the user connected through, as the app registered itself ("Claude"), for page history.
 	const app = props.client || 'MCP';
 	const vault = await Brian.load(env, props.userId, app);
-	// Until brian/BRIAN.md records this app's answer to the first-run question, every result carries it.
-	const brianMd = vault.username ? await vault.read('brian/BRIAN.md').then((p) => p.content, () => null) : null;
+	// Until subbrians/BRIAN.md records this app's answer to the first-run question, every result carries it.
+	const brianMd = vault.username ? await vault.read(`${SUBBRIANS_DIR}BRIAN.md`).then((p) => p.content, () => null) : null;
 	const setup = vault.username && !appRecorded(brianMd, app) ? setupNote(vault.username, app, new Date().toISOString().slice(0, 10)) : null;
 	const server = new McpServer({ name: 'brian', version: '0.0.1' }, { instructions: `${instructions(vault, env.BASE_URL)}${setup ? `\n\n${setup}` : ''}` });
-	const logs = vault.username ? `brian/${vault.username}/log/` : null;
+	const logs = vault.username ? subbrianDir(`${vault.username}/log`) : null;
 
 	/**
 	 * Every tool goes through here: each call is logged (which app, which tool, whether it worked,
@@ -66,15 +66,15 @@ export async function createServer(): Promise<McpServer> {
 		'whoami',
 		{
 			description:
-				'Who this Brian belongs to, the shared brians in it with your role in each, invitations waiting for an answer, and brians in the trash.'
+				'Who this Brian belongs to, the subbrians in it with your role in each, invitations waiting for an answer, and subbrians in the trash.'
 		},
 		async () => {
 			const lines = [`${vault.username ?? '(no username yet)'} <${props.email}>`];
-			for (const b of vault.brians) lines.push(`brian/${b.mount}/ — "${b.name}", ${b.role}, ${b.visibility} (id ${b.id})`);
+			for (const b of vault.brians) lines.push(`${subbrianDir(b.mount)} — "${b.name}", ${b.role}, ${b.visibility} (id ${b.id})`);
 			const [invites, trashed] = await Promise.all([members.invitesOf(env.DB, props.userId), members.deletedBrians(env.DB, props.userId)]);
 			if (invites.length) lines.push('', 'Invitations waiting for an answer (answer_invite):');
 			for (const i of invites) lines.push(`- "${i.brianName}" from ${i.from}, as ${i.role} (id ${i.brianId})`);
-			if (trashed.length) lines.push('', 'In the trash (restore_brian):');
+			if (trashed.length) lines.push('', 'In the trash (restore_subbrian):');
 			for (const b of trashed) lines.push(`- "${b.name}", erased on ${day(b.purgeAt)} (id ${b.id})`);
 			return text(lines.join('\n'));
 		}
@@ -84,7 +84,7 @@ export async function createServer(): Promise<McpServer> {
 		'list',
 		{
 			description:
-				'List the Brian like `ls`: folders and files directly under a prefix. Use "" for the root, "notes/" for a folder. Shared brians are the folders in brian/.',
+				`List the Brian like \`ls\`: folders and files directly under a prefix. Use "" for the root, "notes/" for a folder. Subbrians are the folders in ${SUBBRIANS_DIR}.`,
 			inputSchema: z.object({ prefix: z.string().default('') })
 		},
 		({ prefix }) =>
@@ -99,7 +99,7 @@ export async function createServer(): Promise<McpServer> {
 		'search',
 		{
 			description:
-				'Full-text search over page paths and contents in every brian, best matches first. Every word must match; end a word with * for prefix matching. Returns paths with snippets: read_page the ones you need before acting on them.',
+				'Full-text search over page paths and contents in your own notes and every subbrian, best matches first. Every word must match; end a word with * for prefix matching. Returns paths with snippets: read_page the ones you need before acting on them.',
 			inputSchema: z.object({ query: z.string().min(1), limit: z.number().int().min(1).max(LIMITS.searchResults).default(20) })
 		},
 		({ query, limit }) =>
@@ -131,7 +131,7 @@ export async function createServer(): Promise<McpServer> {
 		'write_page',
 		{
 			description:
-				`Create a page, or fully overwrite one. Pages are markdown: paths must end in .md, are case-insensitive, and must be valid file names on any device (no \\ : * ? \" < > |, no leading dot); each brian holds up to ${LIMITS.pagesPerBrian.toLocaleString('en-US')} pages, and a user's Brian up to ${formatBytes(LIMITS.storageBytesPerUser)} in all. Shared brians you view are read-only. To create: omit expected_etag (fails if the page exists). To overwrite: pass the etag from read_page (fails if the page changed since; re-read and retry). For small changes prefer edit_page. After medium or long work, use this to write a detailed session log under brian/${vault.username ?? '<username>'}/log/, unasked.`,
+				`Create a page, or fully overwrite one. Pages are markdown: paths must end in .md, are case-insensitive, and must be valid file names on any device (no \\ : * ? \" < > |, no leading dot); your own notes and each subbrian hold up to ${LIMITS.pagesPerBrian.toLocaleString('en-US')} pages each, and a user's Brian up to ${formatBytes(LIMITS.storageBytesPerUser)} in all. Subbrians you view are read-only. To create: omit expected_etag (fails if the page exists). To overwrite: pass the etag from read_page (fails if the page changed since; re-read and retry). For small changes prefer edit_page. After medium or long work, use this to write a detailed session log under ${subbrianDir(vault.username ?? '<username>')}log/, unasked.`,
 			inputSchema: z.object({ path: z.string().min(1), content: z.string(), expected_etag: z.string().optional() })
 		},
 		({ path, content, expected_etag }) =>
@@ -164,7 +164,7 @@ export async function createServer(): Promise<McpServer> {
 		'move_page',
 		{
 			description:
-				'Move or rename a page, also between brians. The new path must end in .md. Fails if the destination already exists. To move or rename a whole folder, end both paths with "/" (e.g. "notes/old/" → "notes/new/", or "notes/project/" → "brian/acme/project/"): one call moves every page in it, also between brians. Never move a folder page by page.',
+				`Move or rename a page, also into or out of a subbrian. The new path must end in .md. Fails if the destination already exists. To move or rename a whole folder, end both paths with "/" (e.g. "notes/old/" → "notes/new/", or "notes/project/" → "${SUBBRIANS_DIR}acme/project/"): one call moves every page in it, also into or out of a subbrian. Never move a folder page by page.`,
 			inputSchema: z.object({ from: z.string().min(1), to: z.string().min(1) })
 		},
 		({ from, to }) =>
@@ -196,17 +196,17 @@ export async function createServer(): Promise<McpServer> {
 		'activity',
 		{
 			description:
-				`Who changed what, newest first: page changes in ${vault.username ?? 'the user'}'s own brian and in every shared brian they're in (by them, their agents and other members), and changes to the shared brians themselves (created, shared, roles, deleted…). ` +
+				`Who changed what, newest first: page changes in ${vault.username ?? 'the user'}'s own notes and in every subbrian they're in (by them, their agents and other members), and changes to the subbrians themselves (created, shared, roles, deleted…). ` +
 				'Each line names the person and the app they used. Use it to see what happened recently or what another agent did. Read-only: undoing happens on the website, at /activity. ' +
 				'Pass `before` from the end of a result for older entries.',
 			inputSchema: z.object({
-				brian: z.string().optional().describe('Only this brian: a shared brian\'s folder ("brian/acme/") or id, or "personal" for the user\'s own.'),
+				subbrian: z.string().optional().describe(`Only this subbrian: its folder ("${SUBBRIANS_DIR}acme/") or id, or "personal" for the user's own notes.`),
 				person: z.string().optional().describe('Only changes by this username.'),
 				app: z.string().optional().describe('Only changes made with this app ("Claude", "Obsidian", "website"…).'),
 				before: z.number().int().positive().optional().describe('Only entries before this point: the `before` value from a previous result.')
 			})
 		},
-		({ brian, person, app: from, before }) =>
+		({ subbrian: brian, person, app: from, before }) =>
 			run(async () => {
 				const only = brian === undefined ? undefined : brian.trim().toLowerCase() === 'personal' ? 'personal' : vault.brian(brian).id;
 				const page = await activityOf(env, props.userId, { brian: only, person, app: from, before });
@@ -220,47 +220,47 @@ export async function createServer(): Promise<McpServer> {
 			})
 	);
 
-	// Managing brians: the same operations as the website, behind the same checks (members.ts).
+	// Managing subbrians: the same operations as the website, behind the same checks (members.ts).
 	// The switch on /account turns every change off for all agents; looking stays allowed.
 
-	/** Runs a change to the user's brians, unless they've turned that off for agents. */
+	/** Runs a change to the user's subbrians, unless they've turned that off for agents. */
 	const manage = (fn: () => Promise<string>) =>
 		run(async () => {
 			if (!vault.managesBrians) {
-				throw new Error(`${vault.username} has turned off managing brians for agents. They can do this at ${env.BASE_URL}/brians, or turn it back on at ${env.BASE_URL}/account.`);
+				throw new Error(`${vault.username} has turned off managing subbrians for agents. They can do this at ${env.BASE_URL}/subbrians, or turn it back on at ${env.BASE_URL}/account.`);
 			}
 			return fn();
 		});
-	const brianRef = z.string().min(1).describe('The shared brian: its folder ("acme" or "brian/acme/") or its id.');
+	const brianRef = z.string().min(1).describe(`The subbrian: its folder ("acme" or "${SUBBRIANS_DIR}acme/") or its id.`);
 	const memberRole = z.enum(['editor', 'viewer']);
 	const link = (id: string) => `${env.BASE_URL}/b/${id}`;
 
 	tool(
-		'create_brian',
+		'create_subbrian',
 		{
 			description:
-				'Create a shared brian: a new folder in brian/ that you can share with other people. You become its owner. Private brians are invite only; public ones anyone with the link can sync to, as viewers. Names are lowercase letters, digits and hyphens.',
+				`Create a subbrian: a new folder in ${SUBBRIANS_DIR} that you can share with other people. You become its owner. Private subbrians are invite only; public ones anyone with the link can sync to, as viewers. Names are lowercase letters, digits and hyphens.`,
 			inputSchema: z.object({ name: z.string().min(1), visibility: z.enum(['private', 'public']).default('private') })
 		},
 		({ name, visibility }) =>
 			manage(async () => {
 				const b = outcome(await members.createBrian(env, props.userId, name, visibility, app));
-				return `Created brian/${b.mount}/ ("${b.name}", ${b.visibility}); you're the owner. Page: ${link(b.id)}\nNext, fill in brian/${b.mount}/BRIAN.md: what this brian is for and how it's organised. Then share it with share_brian if ${vault.username} wants to.`;
+				return `Created ${subbrianDir(b.mount)} ("${b.name}", ${b.visibility}); you're the owner. Page: ${link(b.id)}\nNext, fill in ${subbrianDir(b.mount)}BRIAN.md: what this subbrian is for and how it's organised. Then share it with share_subbrian if ${vault.username} wants to.`;
 			})
 	);
 
 	tool(
-		'brian_info',
+		'subbrian_info',
 		{
-			description: 'A shared brian\'s members with their roles, its visibility and link, and (for its owner) the invitations not yet answered.',
-			inputSchema: z.object({ brian: brianRef })
+			description: 'A subbrian\'s members with their roles, its visibility and link, and (for its owner) the invitations not yet answered.',
+			inputSchema: z.object({ subbrian: brianRef })
 		},
-		({ brian }) =>
+		({ subbrian: brian }) =>
 			run(async () => {
 				const b = vault.brian(brian);
 				const view = await members.viewBrian(env.DB, props.userId, b.id);
-				if (!view?.member) throw new Error('No such brian.');
-				const lines = [`brian/${b.mount}/ — "${b.name}", ${b.visibility}, you're ${b.role === 'owner' ? 'the owner' : `a ${b.role}`}. Page: ${link(b.id)}`, '', 'Members:'];
+				if (!view?.member) throw new Error('No such subbrian.');
+				const lines = [`${subbrianDir(b.mount)} — "${b.name}", ${b.visibility}, you're ${b.role === 'owner' ? 'the owner' : `a ${b.role}`}. Page: ${link(b.id)}`, '', 'Members:'];
 				for (const m of view.members) lines.push(`- ${m.username} (${m.role})`);
 				if (view.invites.length) lines.push('', 'Invited, not answered yet:');
 				for (const i of view.invites) lines.push(`- ${i.who} (${i.role})`);
@@ -269,18 +269,18 @@ export async function createServer(): Promise<McpServer> {
 	);
 
 	tool(
-		'share_brian',
+		'share_subbrian',
 		{
 			description:
-				'Invite someone to a shared brian you own, by their username or their email address. They join once they accept. Editors\' changes reach every member; viewers can read but not change it. Someone without a Brian account can be invited by email: the invitation waits until they sign in with that address (Brian doesn\'t email them, so tell them).',
-			inputSchema: z.object({ brian: brianRef, who: z.string().min(1).describe('A username or an email address.'), role: memberRole.default('editor') })
+				'Invite someone to a subbrian you own, by their username or their email address. They join once they accept. Editors\' changes reach every member; viewers can read but not change it. Someone without a Brian account can be invited by email: the invitation waits until they sign in with that address (Brian doesn\'t email them, so tell them).',
+			inputSchema: z.object({ subbrian: brianRef, who: z.string().min(1).describe('A username or an email address.'), role: memberRole.default('editor') })
 		},
-		({ brian, who, role }) =>
+		({ subbrian: brian, who, role }) =>
 			manage(async () => {
 				const b = vault.brian(brian);
 				const sent = outcome(await members.invite(env, props.userId, b.id, who, role, app));
 				return sent === 'account'
-					? `Invited ${who.trim()} to "${b.name}" as ${role === 'editor' ? 'an editor' : 'a viewer'}. They join once they accept, at ${env.BASE_URL}/brians or through their own agent.`
+					? `Invited ${who.trim()} to "${b.name}" as ${role === 'editor' ? 'an editor' : 'a viewer'}. They join once they accept, at ${env.BASE_URL}/subbrians or through their own agent.`
 					: `Invited ${who.trim().toLowerCase()} to "${b.name}" as ${role === 'editor' ? 'an editor' : 'a viewer'}. The invitation waits for whoever signs in at ${env.BASE_URL} with that address; they join once they accept. Brian doesn't send an email, so let them know.`;
 			})
 	);
@@ -289,10 +289,10 @@ export async function createServer(): Promise<McpServer> {
 		'set_member',
 		{
 			description:
-				'Change a member\'s role in a shared brian you own, or remove them ("remove"). Also changes or takes back an invitation that hasn\'t been answered. `who` is a username, or the email address an invitation went to.',
-			inputSchema: z.object({ brian: brianRef, who: z.string().min(1), role: z.enum(['editor', 'viewer', 'remove']) })
+				'Change a member\'s role in a subbrian you own, or remove them ("remove"). Also changes or takes back an invitation that hasn\'t been answered. `who` is a username, or the email address an invitation went to.',
+			inputSchema: z.object({ subbrian: brianRef, who: z.string().min(1), role: z.enum(['editor', 'viewer', 'remove']) })
 		},
-		({ brian, who, role }) =>
+		({ subbrian: brian, who, role }) =>
 			manage(async () => {
 				const b = vault.brian(brian);
 				const view = await members.viewBrian(env.DB, props.userId, b.id);
@@ -304,7 +304,7 @@ export async function createServer(): Promise<McpServer> {
 					return role === 'remove' ? `Removed ${key} from "${b.name}".` : `${key} is now ${role === 'editor' ? 'an editor' : 'a viewer'} of "${b.name}".`;
 				}
 				const invited = view.invites.find((i) => i.who === key);
-				if (!invited) throw new Error(`${who.trim()} isn't a member of "${b.name}" or invited to it. Use the name or address brian_info lists.`);
+				if (!invited) throw new Error(`${who.trim()} isn't a member of "${b.name}" or invited to it. Use the name or address subbrian_info lists.`);
 				outcome(await members.cancelInvite(env, props.userId, b.id, key, app));
 				if (role === 'remove') return `Took back the invitation to ${key}.`;
 				outcome(await members.invite(env, props.userId, b.id, key, role, app));
@@ -313,18 +313,18 @@ export async function createServer(): Promise<McpServer> {
 	);
 
 	tool(
-		'update_brian',
+		'update_subbrian',
 		{
 			description:
-				'Rename a shared brian you own, or make it private or public. Owner only. Renaming changes the brian\'s name and moves its folder to brian/<new name>/ for every member (a member who already has a folder by that name gets <new name>-2). Names are lowercase letters, digits and hyphens.',
+				'Rename a subbrian you own, or make it private or public. Owner only. Renaming changes the subbrian\'s name and moves its folder to subbrians/<new name>/ for every member (a member who already has a folder by that name gets <new name>-2). Names are lowercase letters, digits and hyphens.',
 			inputSchema: z.object({
-				brian: brianRef,
-				name: z.string().min(1).optional().describe('The new name. It is also the folder: brian/<name>/.'),
+				subbrian: brianRef,
+				name: z.string().min(1).optional().describe('The new name. It is also the folder: subbrians/<name>/.'),
 				folder: z.string().min(1).optional().describe('Same as name (older spelling).'),
 				visibility: z.enum(['private', 'public']).optional()
 			})
 		},
-		({ brian, name, folder, visibility }) =>
+		({ subbrian: brian, name, folder, visibility }) =>
 			manage(async () => {
 				const b = vault.brian(brian);
 				const rename = name ?? folder;
@@ -334,7 +334,7 @@ export async function createServer(): Promise<McpServer> {
 				// The name first: it's the change that can be refused (a folder taken), so nothing is half done.
 				if (rename) {
 					const renamed = outcome(await members.renameBrian(env, props.userId, b.id, rename, app));
-					done.push(`"${renamed}" is now at brian/${renamed}/, for every member.`);
+					done.push(`"${renamed}" is now at ${subbrianDir(renamed)}, for every member.`);
 				}
 				if (visibility && visibility !== b.visibility) {
 					const changed = await members.setVisibility(env.DB, props.userId, b.id, visibility, app);
@@ -346,59 +346,59 @@ export async function createServer(): Promise<McpServer> {
 	);
 
 	tool(
-		'leave_brian',
+		'leave_subbrian',
 		{
-			description: 'Leave a shared brian you\'re a member of. Its folder disappears from this Brian. The owner can\'t leave: they delete it instead.',
-			inputSchema: z.object({ brian: brianRef })
+			description: 'Leave a subbrian you\'re a member of. Its folder disappears from this Brian. The owner can\'t leave: they delete it instead.',
+			inputSchema: z.object({ subbrian: brianRef })
 		},
-		({ brian }) =>
+		({ subbrian: brian }) =>
 			manage(async () => {
 				const b = vault.brian(brian);
 				outcome(await members.leave(env, props.userId, b.id, app));
-				return `Left "${b.name}". brian/${b.mount}/ is no longer in this Brian.`;
+				return `Left "${b.name}". ${subbrianDir(b.mount)} is no longer in this Brian.`;
 			})
 	);
 
 	tool(
-		'delete_brian',
+		'delete_subbrian',
 		{
-			description: `Delete a shared brian you own, for every member. It goes to the trash for ${LIMITS.trashDays} days, and restore_brian brings it back with its members until then. Pass its name as confirm.`,
-			inputSchema: z.object({ brian: brianRef, confirm: z.string().describe("The brian's name, exactly, to confirm.") })
+			description: `Delete a subbrian you own, for every member. It goes to the trash for ${LIMITS.trashDays} days, and restore_subbrian brings it back with its members until then. Pass its name as confirm.`,
+			inputSchema: z.object({ subbrian: brianRef, confirm: z.string().describe("The subbrian's name, exactly, to confirm.") })
 		},
-		({ brian, confirm }) =>
+		({ subbrian: brian, confirm }) =>
 			manage(async () => {
 				const b = vault.brian(brian);
-				if (b.role !== 'owner') throw new Error(`Only the owner can delete "${b.name}". To stop having it in this Brian, use leave_brian.`);
-				if (confirm.trim().toLowerCase() !== b.name) throw new Error(`To confirm, pass the brian's name exactly: "${b.name}".`);
+				if (b.role !== 'owner') throw new Error(`Only the owner can delete "${b.name}". To stop having it in this Brian, use leave_subbrian.`);
+				if (confirm.trim().toLowerCase() !== b.name) throw new Error(`To confirm, pass the subbrian's name exactly: "${b.name}".`);
 				outcome(await members.deleteBrian(env, props.userId, b.id, app));
-				return `Moved "${b.name}" to the trash, for every member. restore_brian brings it back until ${day(Date.now() / 1000 + LIMITS.trashDays * 86400)}; after that it's erased.`;
+				return `Moved "${b.name}" to the trash, for every member. restore_subbrian brings it back until ${day(Date.now() / 1000 + LIMITS.trashDays * 86400)}; after that it's erased.`;
 			})
 	);
 
 	tool(
-		'restore_brian',
+		'restore_subbrian',
 		{
-			description: 'Bring a brian you deleted back from the trash, with its members. whoami lists the trash.',
-			inputSchema: z.object({ brian: z.string().min(1).describe('Its name or id, as whoami lists it.') })
+			description: 'Bring a subbrian you deleted back from the trash, with its members. whoami lists the trash.',
+			inputSchema: z.object({ subbrian: z.string().min(1).describe('Its name or id, as whoami lists it.') })
 		},
-		({ brian }) =>
+		({ subbrian: brian }) =>
 			manage(async () => {
 				const trashed = await members.deletedBrians(env.DB, props.userId);
 				const key = brian.trim().toLowerCase();
 				const found = trashed.filter((b) => b.id === brian.trim() || b.name === key);
 				if (found.length !== 1) throw new Error(found.length ? `More than one "${key}" in the trash: pass its id (whoami lists them).` : `No "${brian.trim()}" in the trash.`);
 				const b = outcome(await members.restoreBrian(env, props.userId, found[0].id, app));
-				return `Restored "${b.name}" at brian/${b.mount}/, with its members.`;
+				return `Restored "${b.name}" at ${subbrianDir(b.mount)}, with its members.`;
 			})
 	);
 
 	tool(
 		'answer_invite',
 		{
-			description: 'Accept or decline an invitation to someone else\'s brian. whoami lists the invitations waiting. Accepting adds it as a folder in brian/; as an editor, what goes in it reaches every member.',
-			inputSchema: z.object({ brian: z.string().min(1).describe('Its name or id, as whoami lists it.'), accept: z.boolean() })
+			description: `Accept or decline an invitation to someone else's subbrian. whoami lists the invitations waiting. Accepting adds it as a folder in ${SUBBRIANS_DIR}; as an editor, what goes in it reaches every member.`,
+			inputSchema: z.object({ subbrian: z.string().min(1).describe('Its name or id, as whoami lists it.'), accept: z.boolean() })
 		},
-		({ brian, accept }) =>
+		({ subbrian: brian, accept }) =>
 			manage(async () => {
 				const invites = await members.invitesOf(env.DB, props.userId);
 				const key = brian.trim().toLowerCase();
@@ -410,22 +410,22 @@ export async function createServer(): Promise<McpServer> {
 					return `Declined the invitation to "${invite.brianName}".`;
 				}
 				const b = outcome(await members.acceptInvite(env, props.userId, invite.brianId, app));
-				return `Joined "${b.name}" as ${b.role === 'editor' ? 'an editor' : 'a viewer'}. It's at brian/${b.mount}/.`;
+				return `Joined "${b.name}" as ${b.role === 'editor' ? 'an editor' : 'a viewer'}. It's at ${subbrianDir(b.mount)}.`;
 			})
 	);
 
 	tool(
-		'join_brian',
+		'join_subbrian',
 		{
-			description: 'Sync to a public brian, as a viewer, from its link (https://…/b/<id>) or id. It appears as a read-only folder in brian/.',
+			description: `Sync to a public subbrian, as a viewer, from its link (https://…/b/<id>) or id. It appears as a read-only folder in ${SUBBRIANS_DIR}.`,
 			inputSchema: z.object({ link: z.string().min(1) })
 		},
 		({ link: given }) =>
 			manage(async () => {
 				const id = /b_[0-9a-f-]{36}/i.exec(given)?.[0];
-				if (!id) throw new Error('That isn\'t a brian link: it looks like https://mybrian.dev/b/b_….');
+				if (!id) throw new Error('That isn\'t a subbrian link: it looks like https://mybrian.dev/b/b_….');
 				const b = outcome(await members.join(env, props.userId, id.toLowerCase(), app));
-				return `"${b.name}" is at brian/${b.mount}/, read-only${b.role === 'viewer' ? '' : ` (you're ${b.role === 'owner' ? 'its owner' : 'an editor'})`}.`;
+				return `"${b.name}" is at ${subbrianDir(b.mount)}, read-only${b.role === 'viewer' ? '' : ` (you're ${b.role === 'owner' ? 'its owner' : 'an editor'})`}.`;
 			})
 	);
 
@@ -433,7 +433,7 @@ export async function createServer(): Promise<McpServer> {
 		'friends',
 		{
 			description:
-				'Friends: people to share brians with quickly. "list" shows them; "find" looks someone up by their exact username or email address; "add" and "remove" change the list. Sharing works without being friends.',
+				'Friends: people to share subbrians with quickly. "list" shows them; "find" looks someone up by their exact username or email address; "add" and "remove" change the list. Sharing works without being friends.',
 			inputSchema: z.object({ action: z.enum(['list', 'find', 'add', 'remove']), who: z.string().optional().describe('A username (or, for find, an email address).') })
 		},
 		({ action, who }) => {
@@ -467,12 +467,12 @@ const day = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0,
 
 const a = (role: string | null | undefined) => (role === 'editor' ? 'an editor' : 'a viewer');
 
-/** One Activity entry as a line for an agent: "2026-11-20 14:49 UTC · ann (Claude) deleted brian/acme/plan.md". */
+/** One Activity entry as a line for an agent: "2026-11-20 14:49 UTC · ann (Claude) deleted subbrians/acme/plan.md". */
 function activityLine(e: ActivityEntry): string {
 	const when = new Date(e.at).toISOString().slice(0, 16).replace('T', ' ');
 	const who = e.you ? 'the user' : (e.who ?? 'a deleted account');
 	const it = e.brian ? `"${e.brian.name}"` : 'it';
-	const many = (verb: string, where: string) => (e.count && e.count > 1 ? `${verb} ${e.count} pages ${where} ${e.path || 'the top of the brian'}` : `${verb} ${e.path}`);
+	const many = (verb: string, where: string) => (e.count && e.count > 1 ? `${verb} ${e.count} pages ${where} ${e.path || 'the top level'}` : `${verb} ${e.path}`);
 	const what = (() => {
 		switch (e.action) {
 			case 'create':

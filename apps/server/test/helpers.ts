@@ -1,4 +1,5 @@
 import { createSession, pkceChallenge, SESSION_COOKIE, setUsername, signIn, type Outcome, type User } from '@brian/shared';
+import { runInDurableObject } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
 
 export const ORIGIN = env.BASE_URL;
@@ -166,4 +167,17 @@ export async function addMember(ownerId: string, brianId: string, username: stri
 	const id = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first<string>('id');
 	const accepted = await account.acceptInvite(id!, brianId);
 	return accepted.ok ? { ok: true, value: undefined } : accepted;
+}
+
+/**
+ * Puts a personal brian back the way Brians were before subbrians/: the agents' folder at brian/,
+ * not yet moved. `mine` pages are written afterwards, as the user's own notes.
+ */
+export async function legacy(userId: string, mine: Record<string, string> = {}): Promise<void> {
+	await runInDurableObject(env.VAULT.getByName(userId), (vault, state) => {
+		const has = state.storage.sql.exec(`SELECT COUNT(*) AS n FROM pages WHERE substr(fold, 1, 10) = 'subbrians/'`).one().n;
+		if (has) vault.moveFolder('subbrians', 'brian');
+		for (const [path, content] of Object.entries(mine)) vault.write(path, content);
+		state.storage.sql.exec(`DELETE FROM meta WHERE key = 'subbrians'`);
+	});
 }

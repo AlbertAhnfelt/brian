@@ -1,3 +1,4 @@
+import { SUBBRIANS } from '@brian/shared/folders';
 import { FileSystemAdapter, type App } from 'obsidian';
 
 /** Obsidian internals the guards peek at. Not public API, so every access is defensive. */
@@ -37,8 +38,8 @@ export function otherSyncTool(app: App): string | null {
 
 /** Why Brian can't be installed into this vault, or null. Only checked before the first sync. */
 export function cannotInstall(app: App, maxPages: number): string | null {
-	if (app.vault.getAbstractFileByPath('brian')) {
-		return 'This vault already has a folder called "brian". Brian keeps everything it creates there, so rename or move that folder first.';
+	if (app.vault.getRoot().children.some((c) => c.name.toLowerCase() === SUBBRIANS)) {
+		return `This vault already has a folder called "${SUBBRIANS}". Brian keeps everything it creates there, so rename or move that folder first.`;
 	}
 	const pages = app.vault.getMarkdownFiles().filter((file) => !file.path.split('/').some((s) => s.startsWith('.'))).length;
 	if (pages > maxPages) {

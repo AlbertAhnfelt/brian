@@ -1,3 +1,4 @@
+import { LAYOUT_HEADER, LEGACY_FOLDER, SUBBRIANS, SUBBRIANS_DIR, subbrianDir } from '@brian/shared/folders';
 import { LIMITS } from '@brian/shared/limits';
 import { BrianSync, foldPath, numbered, repairPath, type Connect, type SyncBrian, type SyncSession, type SyncStatus } from '@brian/sync';
 import { App, Notice, Plugin, PluginSettingTab, requestUrl, Setting, TAbstractFile, TFile, TFolder } from 'obsidian';
@@ -18,13 +19,18 @@ interface Settings {
 	installed: boolean;
 	/** The username this vault last synced with: signing back in as them skips the install checks. */
 	account: string | null;
-	/** Shared brian id → the folder under brian/ it lives in on this device, as last agreed with Brian. */
+	/** Subbrian id → the folder under subbrians/ it lives in on this device, as last agreed with Brian. */
 	roots: Record<string, string>;
 	/**
 	 * Brian key → when this device last had everything synced with it. Kept when the sync state is
 	 * forgotten, so the next sign-in can still tell which side changed a page (see BrianSync).
 	 */
 	syncedAt: Record<string, number>;
+	/**
+	 * "subbrians" once this vault's agents' folder is subbrians/. Vaults synced before then had it
+	 * at brian/, and are moved once, before anything syncs (see `adoptSubbrians`).
+	 */
+	layout: 'subbrians' | null;
 }
 
 const DEFAULTS: Settings = {
@@ -36,7 +42,8 @@ const DEFAULTS: Settings = {
 	installed: false,
 	account: null,
 	roots: {},
-	syncedAt: {}
+	syncedAt: {},
+	layout: null
 };
 
 /** How often, at most, the last-synced times are written to disk. */
@@ -48,7 +55,7 @@ const REMIND_MS = 30 * 60 * 1000;
 
 /** How often to look for brians joined or left elsewhere (the website, another device). */
 const RECONCILE_MS = 5 * 60 * 1000;
-/** How long a file delete in a shared brian waits, to tell it apart from the whole folder going. */
+/** How long a file delete in a subbrian waits, to tell it apart from the whole folder going. */
 const DELETE_WAIT_MS = 400;
 
 interface Running {
@@ -63,7 +70,7 @@ const folderOf = (root: string) => root.replace(/\/$/, '');
 
 export default class BrianPlugin extends Plugin {
 	settings: Settings = { ...DEFAULTS };
-	/** Brian key ("personal" or the shared brian's id) → its running engine. */
+	/** Brian key ("personal" or the subbrian's id) → its running engine. */
 	private running = new Map<string, Running>();
 	/** Vault path → last keystroke, so remote changes wait while someone types. */
 	private typing = new Map<string, number>();
@@ -71,11 +78,11 @@ export default class BrianPlugin extends Plugin {
 	/** Why sync isn't running, shown in the status bar and settings. */
 	problem: string | null = null;
 	private starting = false;
-	/** Folders of the shared brians ("brian/acme/"), known before any brian starts, so the personal brian never takes them. */
+	/** Folders of the subbrians ("subbrians/acme/"), known before any brian starts, so the personal brian never takes them. */
 	private mountList: string[] = [];
 	/** Folders of brians just left, kept out of the personal brian while they go to the trash. */
 	private leaving = new Set<string>();
-	/** Shared brians whose folder rename is being settled with Brian. */
+	/** Subbrians whose folder rename is being settled with Brian. */
 	private moving = new Set<string>();
 	/** Refusals already shown as a notice. */
 	private told = new Set<string>();
@@ -262,7 +269,7 @@ export default class BrianPlugin extends Plugin {
 			return requestUrl({
 				url: `${this.settings.server}${path}`,
 				method: 'POST',
-				headers: { Authorization: `Bearer ${used}` },
+				headers: { Authorization: `Bearer ${used}`, [LAYOUT_HEADER]: SUBBRIANS },
 				...(body === undefined ? {} : { contentType: 'application/json', body: JSON.stringify(body) }),
 				throw: false
 			});
@@ -284,7 +291,7 @@ export default class BrianPlugin extends Plugin {
 		return { status: response.status, json };
 	}
 
-	/** Tickets from Brian: for every brian, or just one ("personal" or a shared brian's id). */
+	/** Tickets from Brian: for every brian, or just one ("personal" or a subbrian's id). */
 	private async session(only?: string): Promise<SyncSession> {
 		const response = await this.post(`/mcp/sync${only ? `?brian=${encodeURIComponent(only)}` : ''}`);
 		if (response.status !== 200) throw new Error(String(response.json?.error ?? `Brian answered ${response.status}.`));
@@ -361,6 +368,12 @@ export default class BrianPlugin extends Plugin {
 				return;
 			}
 			if (!session) return;
+			if (session.layout !== SUBBRIANS) {
+				// An older server keeps subbrians in brian/: syncing now would put them in both places.
+				this.log('warn', 'sync.server_outdated', { layout: session.layout ?? null });
+				this.problem = "Brian's server isn't ready for this version of the plugin yet. Nothing was changed; try again in a while, or use Sync now.";
+				return;
+			}
 			if (this.settings.installed && this.settings.account && session.username !== this.settings.account) {
 				// Signed back in as someone else: what this device knew belongs to the other account.
 				this.log('warn', 'account.changed', { from: this.settings.account, to: session.username });
@@ -372,13 +385,15 @@ export default class BrianPlugin extends Plugin {
 				this.problem = cannotInstall(this.app, LIMITS.pagesPerBrian);
 				if (this.problem) return void new Notice(`Brian isn't syncing. ${this.problem}`, 15_000);
 			}
+			// Before anything starts: an engine started on brian/ would sync it as the user's own notes.
+			await this.adoptSubbrians();
 			if (!this.settings.installed || this.settings.account !== session.username) {
 				this.settings.installed = true;
 				this.settings.account = session.username;
 				await this.saveSettings();
 			}
 			this.log('info', 'sync.start', { brians: session.brians.length });
-			// Before anything starts, so the personal brian never takes a shared brian's files as its own.
+			// Before anything starts, so the personal brian never takes a subbrian's files as its own.
 			await this.prepareFolders(session);
 			for (const brian of session.brians) await this.run(brian);
 		} finally {
@@ -387,8 +402,71 @@ export default class BrianPlugin extends Plugin {
 		}
 	}
 
+	/**
+	 * Once per vault: moves the agents' folder from brian/ to subbrians/, the way Brian now has it.
+	 * The server moved its copy already (when this session was asked for), so here the folder moves
+	 * on disk and this device's record of the personal brian's pages follows it, before any engine
+	 * runs; the engine then finds every page where it expects it and sends nothing. Subbrians'
+	 * records hold paths inside their folder, so they need nothing. Links aren't updated: every
+	 * device would make the same edit, and the merged pages would have it twice.
+	 *
+	 * Safe to run again after a crash: what moved stays moved, and the record only changes paths
+	 * still under brian/. A vault that never synced is left alone: its brian/ is the user's own.
+	 */
+	private async adoptSubbrians(): Promise<void> {
+		if (this.settings.layout === SUBBRIANS) return;
+		if (this.settings.account) {
+			const legacy = this.app.vault.getRoot().children.find((c) => c instanceof TFolder && c.name.toLowerCase() === LEGACY_FOLDER);
+			if (legacy instanceof TFolder) {
+				const kept = await this.moveInto(legacy, SUBBRIANS);
+				this.log(kept.length ? 'warn' : 'info', 'subbrians.moved', { kept });
+			}
+			const from = foldPath(`${LEGACY_FOLDER}/`);
+			const store = new IdbStore(this.storeName('personal'));
+			const repathed = await store.repath((path) => (foldPath(path).startsWith(from) ? SUBBRIANS_DIR + path.slice(from.length) : null));
+			await store.close();
+			this.log('info', 'subbrians.adopted', { repathed });
+			new Notice(`Brian: the brian/ folder is now called ${SUBBRIANS_DIR}, on every device and for your agents. Nothing else changed.`, 15_000);
+		}
+		this.settings.layout = SUBBRIANS;
+		await this.saveSettings();
+	}
+
+	/**
+	 * Moves a folder to `to`: in one rename when nothing is there yet, else item by item into the
+	 * folder that's there. A file whose name is taken there moves in as "name 2.md", never over
+	 * it. Returns the paths that couldn't move. The emptied folder goes.
+	 */
+	private async moveInto(folder: TFolder, to: string): Promise<string[]> {
+		const there = this.app.vault.getAbstractFileByPath(to);
+		if (!there) {
+			const parent = to.split('/').slice(0, -1).join('/');
+			if (parent && !this.app.vault.getAbstractFileByPath(parent)) await this.app.vault.createFolder(parent);
+			await this.app.vault.rename(folder, to);
+			return [];
+		}
+		if (!(there instanceof TFolder)) return [folder.path];
+		const kept: string[] = [];
+		for (const child of [...folder.children]) {
+			const target = `${to}/${child.name}`;
+			if (child instanceof TFolder) {
+				kept.push(...(await this.moveInto(child, target)));
+				continue;
+			}
+			let free = target;
+			for (let n = 2; this.app.vault.getAbstractFileByPath(free); n++) free = numbered(target, n);
+			try {
+				await this.app.vault.rename(child, free);
+			} catch {
+				kept.push(child.path);
+			}
+		}
+		if (!folder.children.length) await this.app.vault.delete(folder, true).catch(() => undefined);
+		return kept;
+	}
+
 	private rootOf(brian: SyncBrian): string {
-		return brian.id ? `brian/${this.settings.roots[brian.id] ?? brian.mount}/` : '';
+		return brian.id ? subbrianDir(this.settings.roots[brian.id] ?? brian.mount!) : '';
 	}
 
 	private async run(brian: SyncBrian): Promise<void> {
@@ -473,7 +551,7 @@ export default class BrianPlugin extends Plugin {
 	}
 
 	/**
-	 * Gets every shared brian's folder ready before its engine starts: trashes the folders of
+	 * Gets every subbrian's folder ready before its engine starts: trashes the folders of
 	 * brians left, follows a folder renamed on another device, finds one renamed while Obsidian
 	 * was closed (by the id in its BRIAN.md), and starts afresh where a folder is gone.
 	 */
@@ -487,7 +565,7 @@ export default class BrianPlugin extends Plugin {
 			if (this.running.has(id)) continue; // Running: its folder is settled.
 			const server = brian.mount!;
 			let local = this.settings.roots[id] ?? server;
-			const exists = () => this.app.vault.getAbstractFileByPath(`brian/${local}`) instanceof TFolder;
+			const exists = () => this.app.vault.getAbstractFileByPath(`${SUBBRIANS_DIR}${local}`) instanceof TFolder;
 			if (!exists()) {
 				const found = await this.findFolder(id, shared, session.username);
 				if (found) {
@@ -498,16 +576,16 @@ export default class BrianPlugin extends Plugin {
 					local = server;
 				}
 			}
-			if (local !== server && exists()) local = (await this.moveFolder(`brian/${local}`, `brian/${server}`)) ? server : local;
+			if (local !== server && exists()) local = (await this.moveFolder(`${SUBBRIANS_DIR}${local}`, `${SUBBRIANS_DIR}${server}`)) ? server : local;
 			this.settings.roots[id] = local;
 		}
 		await this.saveSettings();
-		this.mountList = shared.map((b) => `brian/${this.settings.roots[b.id!] ?? b.mount}/`);
+		this.mountList = shared.map((b) => subbrianDir(this.settings.roots[b.id!] ?? b.mount!));
 	}
 
-	/** A folder under brian/ that isn't another brian's and whose BRIAN.md names this brian. */
+	/** A folder under subbrians/ that isn't another subbrian's and whose BRIAN.md names this subbrian. */
 	private async findFolder(id: string, shared: SyncBrian[], username: string): Promise<string | null> {
-		const parent = this.app.vault.getAbstractFileByPath('brian');
+		const parent = this.app.vault.getAbstractFileByPath(SUBBRIANS);
 		if (!(parent instanceof TFolder)) return null;
 		const others = new Set(shared.filter((b) => b.id !== id).map((b) => foldPath(this.settings.roots[b.id!] ?? b.mount!)));
 		others.add(foldPath(username));
@@ -548,7 +626,7 @@ export default class BrianPlugin extends Plugin {
 		await this.saveSettings();
 		await IdbStore.destroy(this.storeName(id));
 		if (!mount) return;
-		const root = `brian/${mount}/`;
+		const root = subbrianDir(mount);
 		this.leaving.add(root);
 		const folder = this.app.vault.getAbstractFileByPath(folderOf(root));
 		if (folder) {
@@ -570,10 +648,10 @@ export default class BrianPlugin extends Plugin {
 		return `brian-sync/${this.settings.installId}/${key}`;
 	}
 
-	// ---- A shared brian's own folder renamed or deleted ----
+	// ---- A subbrian's own folder renamed or deleted ----
 
 	/**
-	 * If this rename moved a shared brian's folder (itself, a parent such as brian/, or seen
+	 * If this rename moved a subbrian's folder (itself, a parent such as subbrians/, or seen
 	 * through one of its files), follows it and returns true. Works whichever order Obsidian
 	 * reports the folder and its contents in.
 	 */
@@ -596,40 +674,40 @@ export default class BrianPlugin extends Plugin {
 		return handled;
 	}
 
-	/** Settles a shared brian's folder rename with Brian, or puts the folder back. */
+	/** Settles a subbrian's folder rename with Brian, or puts the folder back. */
 	private async followRoot(running: Running, from: string, to: string): Promise<void> {
 		const id = running.brian.id!;
 		running.files.root = to;
 		this.mountList = this.mountList.map((m) => (m === from ? to : m));
 		const agreed = this.settings.roots[id];
-		const name = /^brian\/([^/]+)\/$/.exec(to)?.[1];
+		const name = new RegExp(`^${SUBBRIANS}/([^/]+)/$`).exec(to)?.[1];
 		if (name === agreed) return; // Back where Brian has it (e.g. our own undo).
 		this.moving.add(id);
 		try {
-			let refusal = "Shared brians' folders live directly in brian/.";
+			let refusal = `Subbrians' folders live directly in ${SUBBRIANS_DIR}.`;
 			if (name) {
 				const response = await this.signedIn(() => this.post('/mcp/sync/mount', { brian: id, mount: name })).catch(() => null);
 				if (response?.status === 200) {
 					const mount = String(response.json?.mount);
 					this.settings.roots[id] = mount;
 					await this.saveSettings();
-					if (mount !== name) await this.moveFolder(folderOf(to), `brian/${mount}`);
+					if (mount !== name) await this.moveFolder(folderOf(to), `${SUBBRIANS_DIR}${mount}`);
 					if (running.brian.role === 'owner') running.brian = { ...running.brian, name: mount }; // The brian took the new name.
-					new Notice(`Brian: ${running.brian.name} is now in brian/${mount}/. Your agents find it there too.`);
+					new Notice(`Brian: ${running.brian.name} is now in ${subbrianDir(mount)}. Your agents find it there too.`);
 					return;
 				}
 				refusal = String(response?.json?.error ?? "Brian couldn't be reached to rename it.");
 			}
 			this.log('warn', 'brian.folder_rename_refused', { brian: id, to, reason: refusal });
 			new Notice(`Brian: ${running.brian.name}'s folder was put back. ${refusal}`, 15_000);
-			await this.moveFolder(folderOf(to), `brian/${agreed}`);
+			await this.moveFolder(folderOf(to), `${SUBBRIANS_DIR}${agreed}`);
 		} finally {
 			this.moving.delete(id);
 		}
 	}
 
 	/**
-	 * A shared brian's folder was deleted on this device. That doesn't delete it for everyone:
+	 * A subbrian's folder was deleted on this device. That doesn't delete it for everyone:
 	 * it's downloaded again. Leaving a brian is done on the website.
 	 */
 	private async rootDeleted(running: Running): Promise<void> {
@@ -687,7 +765,7 @@ export default class BrianPlugin extends Plugin {
 		const { running, path } = owner;
 		const apply = () => (file instanceof TFolder ? running.engine.folderDeleted(path) : running.engine.fileDeleted(path));
 		if (!running.brian.id) return void apply();
-		// In a shared brian, wait a moment: if its whole folder went, nothing is deleted for everyone.
+		// In a subbrian, wait a moment: if its whole folder went, nothing is deleted for everyone.
 		const root = running.files.root;
 		window.setTimeout(() => {
 			if (this.running.get(running.brian.id!) !== running || running.files.root !== root) return;
@@ -851,7 +929,7 @@ class BrianSettingTab extends PluginSettingTab {
 		notes.createEl('li', { text: 'Brian syncs markdown notes only, not images or other attachments.' });
 		notes.createEl('li', { text: 'Brian must be the only thing syncing this vault: turn off Obsidian Sync, iCloud, Git and Remotely Save.' });
 		notes.createEl('li', {
-			text: 'Everything Brian adds lives in the brian/ folder. Shared brians are folders inside it: you can rename them, and deleting one only removes it here.'
+			text: `Everything Brian adds lives in the ${SUBBRIANS_DIR} folder. Subbrians, the folders you share with friends, are inside it: you can rename them, and deleting one only removes it here.`
 		});
 
 		new Setting(containerEl).setName('Log').setHeading();

@@ -22,7 +22,7 @@ function value<T>(outcome: Outcome<T>): T {
 }
 
 async function session(token: string): Promise<SyncSession> {
-	const response = await call('/mcp/sync', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+	const response = await call('/mcp/sync', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Brian-Layout': 'subbrians' } });
 	expect(response.status).toBe(200);
 	return response.json();
 }
@@ -122,7 +122,7 @@ describe('sync tickets', () => {
 		const ann = await person('ann');
 		const shared = value(await account.createBrian(ann.user.id, 'acme', 'private')) as BrianSummary;
 		const one = async (brian: string) =>
-			((await (await call(`/mcp/sync?brian=${brian}`, { method: 'POST', headers: { Authorization: `Bearer ${ann.token}` } })).json()) as SyncSession).brians;
+			((await (await call(`/mcp/sync?brian=${brian}`, { method: 'POST', headers: { Authorization: `Bearer ${ann.token}`, 'X-Brian-Layout': 'subbrians' } })).json()) as SyncSession).brians;
 		expect((await one('personal')).map((b) => b.id)).toEqual([null]);
 		expect((await one(shared.id)).map((b) => b.id)).toEqual([shared.id]);
 		expect(await one('b_00000000-0000-0000-0000-000000000000')).toEqual([]);
@@ -133,9 +133,9 @@ describe('sync tickets', () => {
 		const bo = await person('bo');
 		const shared = value(await account.createBrian(ann.user.id, 'acme', 'private')) as BrianSummary;
 		value(await addMember(ann.user.id, shared.id, bo.name, 'editor'));
-		await tool(ann.token, 'write_page', { path: 'brian/mine/a.md', content: 'own' });
+		await tool(ann.token, 'write_page', { path: 'subbrians/mine/a.md', content: 'own' });
 		const rename = (token: string, mount: string, brian = shared.id) =>
-			call('/mcp/sync/mount', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ brian, mount }) });
+			call('/mcp/sync/mount', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Brian-Layout': 'subbrians', 'Content-Type': 'application/json' }, body: JSON.stringify({ brian, mount }) });
 		expect((await rename(ann.token, 'work')).status).toBe(200);
 		for (const token of [ann.token, bo.token]) {
 			expect((await session(token)).brians.find((b) => b.id === shared.id)).toMatchObject({ name: 'work', mount: 'work' });
@@ -144,8 +144,8 @@ describe('sync tickets', () => {
 		expect((await rename(bo.token, 'bos-copy')).status).toBe(409);
 		expect((await session(bo.token)).brians.find((b) => b.id === shared.id)).toMatchObject({ name: 'work', mount: 'work' });
 		// Agents follow the new folder.
-		await tool(ann.token, 'write_page', { path: 'brian/work/b.md', content: 'shared' });
-		expect((await tool(bo.token, 'read_page', { path: 'brian/work/b.md' })).text).toContain('shared');
+		await tool(ann.token, 'write_page', { path: 'subbrians/work/b.md', content: 'shared' });
+		expect((await tool(bo.token, 'read_page', { path: 'subbrians/work/b.md' })).text).toContain('shared');
 		for (const bad of ['Not Valid!', ann.name, 'mine']) expect((await rename(ann.token, bad)).status).toBe(409);
 		expect((await rename(ann.token, 'x', 'b_00000000-0000-0000-0000-000000000000')).status).toBe(409);
 		expect((await call('/mcp/sync/mount', { method: 'POST', body: '{}' })).status).toBe(401);
@@ -368,7 +368,7 @@ describe('shared brians', () => {
 		await account.disconnect(ann.user.id, grant.grantId);
 		for (let i = 0; i < 50 && (personal.closed === null || shared.closed === null); i++) await new Promise((r) => setTimeout(r, 10));
 		expect([personal.closed, shared.closed]).toEqual([4003, 4003]);
-		const again = await call('/mcp/sync', { method: 'POST', headers: { Authorization: `Bearer ${ann.token}` } });
+		const again = await call('/mcp/sync', { method: 'POST', headers: { Authorization: `Bearer ${ann.token}`, 'X-Brian-Layout': 'subbrians' } });
 		expect(again.status).toBe(401);
 	});
 
@@ -378,8 +378,8 @@ describe('shared brians', () => {
 		const brian = value(await account.createBrian(ann.user.id, 'club', 'private')) as BrianSummary;
 		value(await addMember(ann.user.id, brian.id, bo.name, 'editor'));
 
-		await tool(ann.token, 'write_page', { path: 'brian/club/deleted.md', content: 'deleted by ann' });
-		await tool(ann.token, 'delete_page', { path: 'brian/club/deleted.md' });
+		await tool(ann.token, 'write_page', { path: 'subbrians/club/deleted.md', content: 'deleted by ann' });
+		await tool(ann.token, 'delete_page', { path: 'subbrians/club/deleted.md' });
 		await tool(bo.token, 'write_page', { path: 'mine.md', content: 'deleted by bo' });
 		await tool(bo.token, 'delete_page', { path: 'mine.md' });
 
@@ -395,8 +395,8 @@ describe('shared brians', () => {
 		value(await addMember(ann.user.id, brian.id, bo.name, 'editor'));
 		const mount = (await account.brians(bo.user.id)).find((b) => b.id === brian.id)!.mount;
 
-		await tool(bo.token, 'write_page', { path: `brian/${mount}/oops/private.md`, content: 'my secret' });
-		expect((await tool(bo.token, 'move_page', { from: `brian/${mount}/oops/`, to: 'mine/' })).isError).toBe(false);
+		await tool(bo.token, 'write_page', { path: `subbrians/${mount}/oops/private.md`, content: 'my secret' });
+		expect((await tool(bo.token, 'move_page', { from: `subbrians/${mount}/oops/`, to: 'mine/' })).isError).toBe(false);
 
 		const everything = await env.VAULT.getByName(brian.id).exportAll();
 		expect(everything.map((p) => p.content).join('\n')).not.toContain('my secret');
@@ -414,7 +414,7 @@ describe('shared brians', () => {
 
 		// An agent creates a brian: the owner's devices are told.
 		let annDevice = await Device.open(await personalOf(ann.token));
-		expect((await tool(ann.token, 'create_brian', { name: 'club' })).isError).toBe(false);
+		expect((await tool(ann.token, 'create_subbrian', { name: 'club' })).isError).toBe(false);
 		expect(await waitClosed(annDevice)).toBe(4003);
 
 		// Accepting an invitation tells the new member's devices.

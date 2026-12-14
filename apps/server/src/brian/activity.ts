@@ -1,13 +1,13 @@
-import { LIMITS, normalizeName, type ActivityEntry, type ActivityFilter, type ActivityPage, type BrianAction, type Outcome, type Role } from '@brian/shared';
+import { LIMITS, normalizeName, subbrianDir, type ActivityEntry, type ActivityFilter, type ActivityPage, type BrianAction, type Outcome, type Role } from '@brian/shared';
 import type { ActivityGroup } from '../vault/vault';
 import * as members from './members';
 
 /**
- * The Activity page: who changed what, newest first, across the user's own brian and every shared
- * brian they're in. Page changes come from each brian's Durable Object (its history table); changes
+ * The Activity page: who changed what, newest first, across the user's own brian and every
+ * subbrian they're in. Page changes come from each brian's Durable Object (its history table); changes
  * to brians themselves (created, shared, deleted…) from D1 (the activity table).
  *
- * Members of a shared brian see all of its page changes and member changes. Invitations, which can
+ * Members of a subbrian see all of its page changes and member changes. Invitations, which can
  * name an email address, are shown only to the owner, as on the brian's own page.
  */
 
@@ -112,7 +112,7 @@ export async function activityOf(env: Bindings, userId: string, filter: Activity
 
 	const fromPages = (groups: ActivityGroup[], brian: Visible | null): ActivityEntry[] =>
 		groups.map((g) => {
-			const outer = brian ? `brian/${brian.mount}/` : '';
+			const outer = brian?.mount ? subbrianDir(brian.mount) : '';
 			const key: PageKey = { k: 'p', b: brian?.id ?? null, at: g.at, u: g.user, s: g.source, a: g.action };
 			const canWrite = !brian || brian.role !== 'viewer';
 			return {

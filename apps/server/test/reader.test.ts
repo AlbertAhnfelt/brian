@@ -86,13 +86,13 @@ describe('reading your own Brian', () => {
 		expect(await account.readSearch(bob.id, null, 'diary')).toEqual([]);
 	});
 
-	it('shows shared brians under brian/<mount>/', async () => {
+	it('shows shared brians under subbrians/<mount>/', async () => {
 		const ann = await person('ann');
 		const brian = await brianOf(ann, 'private');
 		await vault(brian.id).write('plan.md', 'the plan');
-		const view = await account.readView(ann.id, null, `brian/${brian.mount}/plan.md`);
-		expect(view?.page?.path).toBe(`brian/${brian.mount}/plan.md`);
-		expect(view?.tree['brian/'].folders).toContain(`brian/${brian.mount}/`);
+		const view = await account.readView(ann.id, null, `subbrians/${brian.mount}/plan.md`);
+		expect(view?.page?.path).toBe(`subbrians/${brian.mount}/plan.md`);
+		expect(view?.tree['subbrians/'].folders).toContain(`subbrians/${brian.mount}/`);
 	});
 
 	it('lists every folder down to the open one, in their own casing', async () => {
@@ -150,7 +150,7 @@ describe('wikilinks', () => {
 		await vault(ann.id).write('Plan.md', 'personal');
 		await vault(brian.id).write('Plan.md', 'shared');
 		await vault(brian.id).write('home.md', '[[Plan]]');
-		expect((await account.readView(ann.id, null, `brian/${brian.mount}/home.md`))?.page?.links).toEqual({ Plan: `brian/${brian.mount}/Plan.md` });
+		expect((await account.readView(ann.id, null, `subbrians/${brian.mount}/home.md`))?.page?.links).toEqual({ Plan: `subbrians/${brian.mount}/Plan.md` });
 		expect((await account.readView(null, brian.id, 'home.md'))?.page?.links).toEqual({ Plan: 'Plan.md' });
 	});
 });
