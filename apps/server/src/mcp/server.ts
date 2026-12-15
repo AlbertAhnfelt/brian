@@ -1,17 +1,21 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { getMcpAuthContext } from 'agents/mcp/server';
 import { env } from 'cloudflare:workers';
-import { appRecorded, formatBytes, LIMITS, setupNote, SUBBRIANS_DIR, subbrianDir, type ActivityEntry, type BrianSummary, type Outcome } from '@brian/shared';
+import { appRecorded, formatBytes, LEGACY_FOLDER, LIMITS, setupNote, SUBBRIANS_DIR, subbrianDir, type ActivityEntry, type BrianSummary, type Outcome } from '@brian/shared';
 import { z } from 'zod';
 import { activityOf } from '../brian/activity';
 import * as friends from '../brian/friends';
 import * as members from '../brian/members';
 import { Brian, instructions } from '../brian/router';
 import { log } from '../log';
+import { nudgeNote, recordCall, type CallKind } from './capture';
 import type { Props } from '../props';
 
 /** How a subbrian is named in tool output: "subbrian "acme", you're a viewer". */
 const label = (b: BrianSummary) => `subbrian "${b.name}", you're ${b.role === 'owner' ? 'the owner' : `a ${b.role}`}`;
+
+/** Tools that write a page (named by `path`, or `to` for a move): what counts as a session log or a BRIAN.md change. */
+const WRITES = new Set(['write_page', 'edit_page', 'append_page', 'move_page']);
 
 type Result = { content: { type: 'text'; text: string; annotations?: { audience?: ('user' | 'assistant')[]; priority?: number } }[]; isError?: boolean };
 
@@ -45,8 +49,9 @@ export async function createServer(): Promise<McpServer> {
 
 	/**
 	 * Every tool goes through here: each call is logged (which app, which tool, whether it worked,
-	 * how long it took, and session logs written), and the setup note rides along while it's pending.
-	 * The note is its own block, marked for the assistant: it's for the agent to act on, not to show.
+	 * how long it took, and session logs written), and counted for capture (capture.ts). Notes for
+	 * the agent ride along as their own blocks, marked for the assistant (to act on, not to show):
+	 * the setup note while it's pending, otherwise a nudge when the app hasn't logged in a while.
 	 */
 	const tool = ((name: string, config: unknown, handler: (...args: unknown[]) => Promise<Result>) =>
 		server.registerTool(name, config as never, (async (...args: unknown[]) => {
@@ -54,13 +59,35 @@ export async function createServer(): Promise<McpServer> {
 			const result = await handler(...args);
 			const fields = { userId: props.userId, client: app, tool: name, ok: !result.isError, ms: Date.now() - started, setup: setup ? 'pending' : 'done' };
 			log(result.isError ? 'warn' : 'info', 'mcp.tool', result.isError ? { ...fields, error: result.content[0]?.text.slice(0, 300) } : fields);
-			const path = (args[0] as { path?: unknown } | undefined)?.path;
-			if (!result.isError && logs && (name === 'write_page' || name === 'edit_page') && typeof path === 'string' && path.toLowerCase().startsWith(logs.toLowerCase())) {
-				log('info', 'session_log.written', { userId: props.userId, client: app, tool: name, path });
+			const kind = result.isError ? 'call' : captureKind(name, args[0]);
+			if (kind === 'log') log('info', 'session_log.written', { userId: props.userId, client: app, tool: name, path: pathOf(args[0]) });
+			if (kind === 'brian_md') log('info', 'capture.brian_md', { userId: props.userId, client: app, tool: name });
+			const notes: string[] = [];
+			if (setup) notes.push(setup);
+			if (vault.username && logs) {
+				const recorded = await recordCall(env.DB, props.userId, app, kind, !setup);
+				if (recorded.nudge) notes.push(nudgeNote(vault.username, app, `${logs}YYYY-MM/`, recorded.calls, recorded.minutes));
 			}
-			if (!setup) return result;
-			return { ...result, content: [...result.content, { type: 'text', text: setup, annotations: { audience: ['assistant'], priority: 1 } }] };
+			if (!notes.length) return result;
+			return { ...result, content: [...result.content, ...notes.map((note) => ({ type: 'text' as const, text: note, annotations: { audience: ['assistant' as const], priority: 1 } }))] };
 		}) as never)) as unknown as McpServer['registerTool'];
+
+	/** The page a write tool wrote to: `path`, or `to` for a move. */
+	const pathOf = (input: unknown): string | null => {
+		const { path, to } = (input ?? {}) as { path?: unknown; to?: unknown };
+		return typeof path === 'string' ? path : typeof to === 'string' ? to : null;
+	};
+
+	/** What a successful call did, for capture: wrote a session log, changed subbrians/BRIAN.md, or neither. */
+	const captureKind = (name: string, input: unknown): CallKind => {
+		const path = pathOf(input)?.trim().replace(/^\/+/, '').toLowerCase();
+		if (!WRITES.has(name) || !path || !logs) return 'call';
+		// Paths under the old brian/ folder still lead to subbrians/ (router.ts), so they count too.
+		const current = path.replace(new RegExp(`^${LEGACY_FOLDER}/`), SUBBRIANS_DIR);
+		if (current.startsWith(logs.toLowerCase())) return 'log';
+		if (current === `${SUBBRIANS_DIR}brian.md`) return 'brian_md';
+		return 'call';
+	};
 
 	tool(
 		'whoami',
