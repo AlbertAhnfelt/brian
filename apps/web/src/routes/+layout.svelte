@@ -1,158 +1,281 @@
 <script lang="ts">
-	import '@fontsource-variable/eb-garamond';
 	import '../app.css';
-	import favicon from '#lib/assets/favicon.svg';
 	import { page } from '$app/state';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
+
+	const README = 'https://github.com/AlbertAhnfelt/brian#readme';
+	const GITHUB = 'https://github.com/AlbertAhnfelt/brian';
+
+	/** The front page is a full-window scene of its own: no plate, no footer. */
+	const landing = $derived(page.route.id === '/');
+	const path = $derived(page.url.pathname);
+	const at = (...prefixes: string[]) => prefixes.some((p) => path === p || path.startsWith(`${p}/`)) || undefined;
+
+	const links = $derived([
+		{ href: '/start', label: 'Get started', current: at('/start') },
+		{ href: '/notes', label: 'My brian', current: at('/notes') },
+		{ href: '/subbrians', label: 'Subbrians', current: at('/subbrians', '/b'), badge: data.invites },
+		{ href: '/activity', label: 'Activity', current: at('/activity') },
+		{ href: '/account', label: 'Account', current: at('/account') }
+	]);
 </script>
 
 <svelte:head>
-	<link rel="icon" href={favicon} />
+	<link rel="icon" href="/brand/app-icon.svg" type="image/svg+xml" />
+	<link rel="preload" href="/fonts/newsreader/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+	<meta name="theme-color" content="#15171C" />
 	<title>Brian</title>
 </svelte:head>
 
-<header>
-	<a href="/" class="wordmark"><span class="tag" aria-hidden="true"></span>brian</a>
-	<nav>
-		<a href="/about" aria-current={page.url.pathname === '/about' ? 'page' : undefined}>about</a>
-		{#if data.user}
-			<a href="/start" aria-current={page.url.pathname === '/start' ? 'page' : undefined}>get started</a>
-			<a href="/notes" aria-current={page.url.pathname === '/notes' || page.url.pathname.startsWith('/notes/') ? 'page' : undefined}>my brian</a>
-			<a href="/subbrians" aria-current={page.url.pathname === '/subbrians' || page.url.pathname.startsWith('/b/') ? 'page' : undefined}
-				>subbrians{#if data.invites}<span class="badge" title="{data.invites} invitation{data.invites === 1 ? '' : 's'}">{data.invites}</span>{/if}</a
-			>
-			<a href="/activity" aria-current={page.url.pathname === '/activity' ? 'page' : undefined}>activity</a>
-			<a href="/account" aria-current={page.url.pathname === '/account' ? 'page' : undefined}>account</a>
-			<form method="post" action="/logout">
-				<button class="button ghost">log out</button>
-			</form>
+<div class="site" class:landing>
+	<header>
+		<a class="chip brand" href="/" aria-label="Brian, home">
+			<img src="/brand/mark-on-light.svg" alt="" width="36" height="36" />
+			<span>brian</span>
+		</a>
+
+		{#if data.user && !landing}
+			<nav class="app" aria-label="Your Brian">
+				<div class="chip bar">
+					{#each links as link (link.href)}
+						<a href={link.href} aria-current={link.current ? 'page' : undefined}
+							>{link.label}{#if link.badge}<span class="badge" title="{link.badge} invitation{link.badge === 1 ? '' : 's'}">{link.badge}</span
+								>{/if}</a
+						>
+					{/each}
+				</div>
+				<form method="post" action="/logout">
+					<button class="chip">Log out</button>
+				</form>
+			</nav>
 		{:else}
-			<a href="/login" class="button ghost">log in</a>
+			<nav class="public" aria-label="Brian">
+				<a class="chip" href={README}>How it works</a>
+				<a class="chip" href={GITHUB}>GitHub</a>
+				{#if data.user}
+					<a class="chip solid" href="/notes">My brian</a>
+				{:else}
+					<a class="chip solid" href="/login">Sign in</a>
+				{/if}
+			</nav>
 		{/if}
-	</nav>
-</header>
+	</header>
 
-<main>
-	{@render children()}
-</main>
+	<main>
+		{@render children()}
+	</main>
 
-<footer>
-	<a href="/privacy">privacy</a>
-	<a href="/terms">terms</a>
-</footer>
+	{#if !landing}
+		<footer>
+			<a class="chip" href="/about">About</a>
+			<a class="chip" href="/privacy">Privacy</a>
+			<a class="chip" href="/terms">Terms</a>
+		</footer>
+	{/if}
+</div>
 
 <style>
+	.site {
+		display: flex;
+		flex-direction: column;
+		min-height: 100vh;
+		font-size: 18px;
+	}
+
 	header {
+		position: relative;
+		z-index: 2;
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		max-width: 960px;
+		gap: 24px;
+		width: 100%;
+		max-width: calc(var(--page) + 2 * var(--gutter));
 		margin: 0 auto;
-		padding: 1.25rem 1.5rem;
+		padding: 28px var(--gutter);
 	}
 
-	.wordmark {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.5rem;
-		font-size: 1.3rem;
-		font-weight: 600;
-		text-decoration: none;
+	/* The front page spans the window, like the design. */
+	.landing header {
+		max-width: none;
 	}
 
-	.tag {
-		width: 0.7rem;
-		height: 0.7rem;
-		border: 1.5px solid var(--ink);
-		border-radius: 50%;
-		background: var(--tag);
+	.brand {
+		flex-shrink: 0;
+		padding: 8px 18px 8px 12px;
+	}
+
+	.brand img {
+		width: 36px;
+		height: 36px;
+	}
+
+	.brand span {
+		font-size: 26px;
+		line-height: 26px;
+		font-weight: 400;
+		letter-spacing: -0.025em;
+		font-variation-settings: 'opsz' 72;
 	}
 
 	nav {
 		display: flex;
+		flex-wrap: wrap;
+		gap: 10px;
+		font-size: 17px;
+		letter-spacing: -0.005em;
+	}
+
+	nav.public {
+		font-variation-settings: 'opsz' 24;
+	}
+
+	nav.app {
+		flex-wrap: nowrap;
 		align-items: center;
-		gap: 1.25rem;
-		font-size: 0.9rem;
+		min-width: 0;
 	}
 
-	/* On a phone the links get their own row under the wordmark. */
-	@media (max-width: 34rem) {
-		header {
-			flex-wrap: wrap;
-			gap: 0.75rem;
-		}
-
-		nav {
-			flex-wrap: wrap;
-			gap: 0.5rem 1rem;
-		}
+	nav form {
+		display: flex;
+		margin: 0;
 	}
 
-	nav a:not(.button) {
+	/* One white tag holding the app's pages; the current one is cut out in ink. */
+	.bar {
+		gap: 2px;
+		min-width: 0;
+		padding: 5px;
+		overflow-x: auto;
+		scrollbar-width: none;
+		cursor: default;
+	}
+
+	.bar:hover {
+		transform: none;
+	}
+
+	.bar::-webkit-scrollbar {
+		display: none;
+	}
+
+	.bar a {
+		display: inline-flex;
+		flex-shrink: 0;
+		align-items: center;
+		gap: 7px;
+		padding: 5px 13px;
 		color: var(--muted);
 		text-decoration: none;
+		white-space: nowrap;
+		clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+		transition:
+			color 0.15s,
+			background 0.15s;
 	}
 
-	nav a:not(.button):hover,
-	nav a[aria-current='page'] {
+	.bar a:hover {
 		color: var(--ink);
+		background: var(--facet-1);
+	}
+
+	.bar a[aria-current='page'] {
+		background: var(--ink);
+		color: var(--white);
+	}
+
+	.bar a:focus-visible {
+		outline: none;
+		box-shadow: inset 0 0 0 2px var(--red);
 	}
 
 	.badge {
 		display: inline-block;
-		min-width: 1.1rem;
-		margin-left: 0.3rem;
-		padding: 0 0.3rem;
-		border-radius: 999px;
-		background: var(--tag);
-		color: var(--ink);
-		font-size: 0.75rem;
-		line-height: 1.1rem;
+		min-width: 1.15rem;
+		padding: 0 0.32rem;
+		background: var(--red);
+		color: var(--white);
+		font-size: 0.72rem;
+		line-height: 1.15rem;
 		text-align: center;
-	}
-
-	nav .button {
-		padding: 0.4rem 0.9rem;
-		font-size: 0.85rem;
-	}
-
-	/* Phones: the links wrap under the wordmark rather than run off the screen. */
-	@media (max-width: 560px) {
-		header {
-			flex-wrap: wrap;
-			gap: 0.6rem 1rem;
-			padding: 1rem 1.5rem;
-		}
-
-		nav {
-			flex-wrap: wrap;
-			gap: 0.4rem 1rem;
-		}
+		clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 4px, 100% 100%, 4px 100%, 0 calc(100% - 4px));
 	}
 
 	main {
-		max-width: 960px;
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		width: 100%;
+		max-width: calc(var(--page) + 2 * var(--gutter));
 		margin: 0 auto;
-		padding: 0 1.5rem 4rem;
+		padding: 8px var(--gutter) 56px;
+	}
+
+	.landing main {
+		max-width: none;
+		padding: 0;
 	}
 
 	footer {
 		display: flex;
-		gap: 1.25rem;
-		max-width: 960px;
+		flex-wrap: wrap;
+		gap: 8px;
+		width: 100%;
+		max-width: calc(var(--page) + 2 * var(--gutter));
 		margin: 0 auto;
-		padding: 2rem 1.5rem;
-		font-size: 0.85rem;
+		padding: 0 var(--gutter) 32px;
+		font-size: 15px;
 	}
 
-	footer a {
+	footer .chip {
+		padding: 6px 13px;
 		color: var(--muted);
-		text-decoration: none;
 	}
 
-	footer a:hover {
+	footer .chip:hover {
 		color: var(--ink);
+	}
+
+	/* Phones and narrow windows: the app's pages get their own row under the logo, and scroll sideways. */
+	@media (max-width: 900px) {
+		header:has(nav.app) {
+			flex-wrap: wrap;
+			gap: 12px;
+		}
+
+		nav.app {
+			width: 100%;
+		}
+
+		nav.app .bar {
+			flex: 1;
+		}
+	}
+
+	@media (max-width: 560px) {
+		header {
+			padding-top: 20px;
+			padding-bottom: 20px;
+		}
+
+		nav.public {
+			gap: 8px;
+			font-size: 15px;
+		}
+
+		nav.public .chip {
+			padding: 8px 12px;
+		}
+
+		.brand span {
+			font-size: 22px;
+		}
+
+		.brand img {
+			width: 30px;
+			height: 30px;
+		}
 	}
 </style>
