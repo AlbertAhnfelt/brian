@@ -287,6 +287,173 @@ input[type='radio'] {
 		inset 0 0 0 3.5px var(--red);
 }
 
+/* ---- App pages: one plate under the header ---- */
+
+.sheet {
+	width: 100%;
+	max-width: 44rem;
+	margin: clamp(28px, 6vh, 64px) auto 0;
+	padding: clamp(28px, 5.5vw, 60px);
+}
+
+.sheet h2 {
+	margin: 2.75rem 0 0.9rem;
+	font-size: 1.4rem;
+}
+
+/* A small heading inside a section. */
+.sheet h3 {
+	margin: 1.75rem 0 0.35rem;
+	color: var(--muted);
+	font-size: 0.78rem;
+	font-weight: 400;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+}
+
+.sheet p {
+	margin: 0.75rem 0;
+	color: var(--muted);
+}
+
+.sheet .lede {
+	max-width: 36rem;
+	margin: 1rem 0 0;
+	font-size: 1.08rem;
+}
+
+.sheet ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* A list row: the thing on the left, what you can do with it on the right, hairlines between. */
+.sheet .row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem 1rem;
+	min-height: 3.1rem;
+	padding: 0.55rem 0;
+	border-top: 1px solid var(--facet-2);
+}
+
+.sheet ul > .row:last-child {
+	border-bottom: 1px solid var(--facet-2);
+}
+
+.sheet .muted {
+	color: var(--muted);
+}
+
+.sheet .ink {
+	color: var(--ink);
+}
+
+.sheet .small-print {
+	font-size: 0.85rem;
+	line-height: 1.55;
+}
+
+/* Something just happened: a quiet strip with an ink bar. */
+.sheet .notice {
+	padding: 0.7rem 1rem;
+	background: var(--facet-1);
+	box-shadow: inset 3px 0 0 var(--ink);
+	color: var(--ink);
+	font-size: 0.95rem;
+	clip-path: var(--cut-s);
+}
+
+.sheet .error {
+	color: var(--red-shadow);
+}
+
+.button.small {
+	gap: 0.4rem;
+	padding: 0.38rem 0.85rem;
+	font-size: 0.85rem;
+}
+
+/* A field with its name above it. */
+.field {
+	display: flex;
+	flex-direction: column;
+	gap: 0.4rem;
+	color: var(--muted);
+	font-size: 0.9rem;
+}
+
+/* A form on one line: a field that grows, and its button. */
+.inline {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.inline > input {
+	flex: 1 1 14rem;
+	min-width: 0;
+}
+
+/* A person: the first letter on an ink facet stands in for a picture. */
+.sheet .avatar {
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 30px;
+	height: 30px;
+	background: var(--ink);
+	color: var(--white);
+	font-size: 0.95rem;
+	text-transform: uppercase;
+	clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+}
+
+.sheet .avatar.waiting {
+	background: var(--facet-2);
+	color: var(--muted);
+}
+
+/* A small grey label: a role, who can see something. */
+.sheet .tag {
+	padding: 0.1rem 0.5rem;
+	background: var(--facet-1);
+	color: var(--muted);
+	font-size: 0.78rem;
+	clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 5px 100%, 0 calc(100% - 5px));
+}
+
+/* Deleting gets a block of its own, with the one red button. */
+.sheet .danger-zone {
+	margin-top: 2.75rem;
+	padding: 0.1rem clamp(1rem, 3vw, 1.5rem) 1.4rem;
+	background: var(--facet-1);
+	clip-path: var(--cut-m);
+}
+
+.sheet .danger-zone h2 {
+	margin-top: 1.3rem;
+}
+
+.sheet .danger-zone input {
+	background: var(--white);
+}
+
+.sheet .confirm {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 10px;
+	margin-top: 1rem;
+}
+
+.sheet .confirm .field {
+	flex: 1 1 16rem;
+}
+
 /* ---- Small shared bits ---- */
 
 /* A quiet label above a title. */

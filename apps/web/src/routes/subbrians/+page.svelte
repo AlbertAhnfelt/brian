@@ -11,10 +11,11 @@
 	<title>Subbrians · Brian</title>
 </svelte:head>
 
-<article>
+<article class="plate sheet">
+	<p class="eyebrow">Shared folders</p>
 	<h1>Subbrians</h1>
-	<p>
-		Your own notes are your Brian, <strong>{data.user?.username}</strong>, and only you can see them. Subbrians
+	<p class="lede">
+		Your own notes are your Brian, <strong class="ink">{data.user?.username}</strong>, and only you can see them. Subbrians
 		are folders in <code>subbrians/</code> that you share with other people: everyone's vault and agents get the same pages.
 	</p>
 
@@ -23,10 +24,10 @@
 			<h2 id="invites">Invitations</h2>
 			<ul>
 				{#each data.invites as invite (invite.brianId)}
-					<li class="invite">
+					<li class="row invite">
 						<div>
 							<strong>{invite.brianName}</strong>
-							<span class="muted">from {invite.from} · as {invite.role === 'editor' ? 'an editor' : 'a viewer'}</span>
+							<span class="from">from {invite.from} · as {invite.role === 'editor' ? 'an editor' : 'a viewer'}</span>
 						</div>
 						<div class="answer">
 							<form method="post" action="?/accept" use:enhance>
@@ -41,7 +42,7 @@
 					</li>
 				{/each}
 			</ul>
-			<p class="muted small-print">
+			<p class="small-print">
 				Accepting adds the subbrian as a folder in <code>subbrians/</code>, synced to your devices and visible to your agents.
 				{#if data.invites.some((i) => i.role === 'editor')}As an editor, anything you put in it reaches every member.{/if}
 			</p>
@@ -54,14 +55,20 @@
 	{#if data.brians.length}
 		<ul>
 			{#each data.brians as brian (brian.id)}
-				<li class="row">
-					<a href="/b/{brian.id}">{brian.name}</a>
-					<span class="muted">subbrians/{brian.mount}/ · {brian.role} · {brian.visibility}</span>
+				<li class="row brian">
+					<a href="/b/{brian.id}">
+						<span class="name">
+							{brian.name}
+							<code>subbrians/{brian.mount}/</code>
+						</span>
+						<span class="tags"><span>{brian.role}</span><span>{brian.visibility}</span></span>
+						<span class="arrow" aria-hidden="true">→</span>
+					</a>
 				</li>
 			{/each}
 		</ul>
 	{:else}
-		<p class="muted">None yet. Create one, or ask a friend to invite you to theirs.</p>
+		<p>None yet. Create one, or ask a friend to invite you to theirs.</p>
 	{/if}
 
 	{#if form?.restored}<p class="notice">Restored, with its members. It's back at <code>subbrians/{form.restored}/</code>.</p>{/if}
@@ -70,7 +77,7 @@
 		<ul>
 			{#each data.trashed as brian (brian.id)}
 				<li class="row">
-					<span>{brian.name} <span class="muted">· erased on {date(brian.purgeAt)}</span></span>
+					<span class="ink">{brian.name} <span class="muted">· erased on {date(brian.purgeAt)}</span></span>
 					<form method="post" action="?/restore" use:enhance>
 						<input type="hidden" name="brian" value={brian.id} />
 						<button class="button ghost small">Restore</button>
@@ -83,139 +90,230 @@
 
 	<h2>New subbrian</h2>
 	<form method="post" action="?/create" use:enhance class="create">
-		<label>
+		<label class="field">
 			Name
 			<input name="name" value={form?.name ?? ''} autocapitalize="none" spellcheck="false" required />
 		</label>
 		<fieldset>
-			<label class="choice"><input type="radio" name="visibility" value="private" checked /> Private: invite only, even to see it</label>
-			<label class="choice"><input type="radio" name="visibility" value="public" /> Public: anyone with the link can sync to it, as a viewer</label>
+			<legend class="sr-only">Who can see it</legend>
+			<label class="choice">
+				<input type="radio" name="visibility" value="private" checked />
+				<span><b>Private</b>Invite only, even to see it.</span>
+			</label>
+			<label class="choice">
+				<input type="radio" name="visibility" value="public" />
+				<span><b>Public</b>Anyone with the link can sync to it, as a viewer.</span>
+			</label>
 		</fieldset>
-		<button class="button">Create</button>
+		<button class="button">Create subbrian</button>
 	</form>
-	<p class="muted small-print">{data.rules}</p>
+	<p class="small-print">{data.rules}</p>
 	{#if form?.message}<p class="error">{form.message}</p>{/if}
 </article>
 
 <style>
-	article {
-		max-width: 36rem;
-		padding-top: 3rem;
+	/* Invitations wait on an ink panel, the one dark thing on the plate. */
+	.invites {
+		margin: 2.25rem 0 0;
+		padding: 1.4rem clamp(1.1rem, 3vw, 1.75rem) 0.6rem;
+		background: var(--ink);
+		color: var(--white);
+		clip-path: var(--cut-m);
 	}
 
-	h2 {
-		margin: 2.25rem 0 0.75rem;
-		font-size: 1.3rem;
+	.invites h2 {
+		margin: 0 0 0.6rem;
+		font-size: 1.25rem;
+	}
+
+	.invites .row {
+		border-color: rgb(255 255 255 / 0.12);
+	}
+
+	.invite div:first-child {
+		display: flex;
+		flex-direction: column;
+		gap: 0.1rem;
+	}
+
+	.invite strong {
 		font-weight: 500;
 	}
 
-	ul {
-		margin: 0;
-		padding: 0;
-		list-style: none;
+	.from,
+	.invites .small-print {
+		color: var(--muted-on-dark);
 	}
 
-	.row {
+	.answer {
 		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
+		gap: 6px;
+	}
+
+	.invites .button {
+		background: var(--white);
+		color: var(--ink);
+	}
+
+	.invites .button.ghost {
+		background: rgb(255 255 255 / 0.1);
+		color: var(--white);
+	}
+
+	.invites .button.ghost:hover {
+		background: rgb(255 255 255 / 0.18);
+	}
+
+	.invites .error {
+		color: #ff8a80;
+	}
+
+	/* Each subbrian is a row you can open: its name and folder, your role and who can see it. */
+	.brian {
+		padding: 0;
+	}
+
+	.brian a {
+		display: flex;
+		flex: 1;
+		align-items: center;
 		gap: 1rem;
-		padding: 0.4rem 0;
+		padding: 0.8rem 0.6rem;
+		margin: 0 -0.6rem;
+		color: var(--ink);
+		text-decoration: none;
+		transition: background 0.15s;
 	}
 
-	p,
-	.muted {
+	.brian a:hover {
+		background: var(--facet-1);
+	}
+
+	.name {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 0.15rem;
+		min-width: 0;
+		font-size: 1.1rem;
+	}
+
+	.name code {
+		overflow: hidden;
 		color: var(--muted);
+		font-size: 0.72rem;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
+	.tags {
+		display: flex;
+		gap: 4px;
+	}
+
+	.tags span {
+		padding: 0.15rem 0.5rem;
+		background: var(--facet-1);
+		color: var(--muted);
+		font-size: 0.78rem;
+		clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 5px 100%, 0 calc(100% - 5px));
+	}
+
+	.brian a:hover .tags span {
+		background: var(--white);
+	}
+
+	.arrow {
+		color: var(--muted);
+		transition:
+			transform 0.15s,
+			color 0.15s;
+	}
+
+	.brian a:hover .arrow {
+		color: var(--ink);
+		transform: translateX(3px);
+	}
+
+	/* The new-subbrian form: a name, then private or public as two cards. */
 	.create {
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;
-		gap: 0.75rem;
+		gap: 14px;
 	}
 
-	label {
-		display: flex;
-		flex-direction: column;
-		gap: 0.4rem;
-		color: var(--muted);
+	.create .field,
+	.create fieldset {
+		width: 100%;
+	}
+
+	.create input[name='name'] {
+		max-width: 22rem;
 	}
 
 	fieldset {
-		display: flex;
-		flex-direction: column;
-		gap: 0.3rem;
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 8px;
 		margin: 0;
 		padding: 0;
 		border: 0;
 	}
 
 	.choice {
-		flex-direction: row;
-		align-items: center;
-		gap: 0.5rem;
-	}
-
-	input:not([type='radio']) {
-		width: 20rem;
-		max-width: 100%;
-		padding: 0.5rem 0.75rem;
-		border: 1px solid var(--line);
-		border-radius: 0.5rem;
-		background: var(--surface);
-		font: inherit;
-	}
-
-	.small-print {
-		font-size: 0.85rem;
-	}
-
-	.invites {
-		margin-top: 2rem;
-		padding: 0.25rem 1.25rem 0.75rem;
-		border: 1px solid var(--line);
-		border-radius: 1rem;
-		background: var(--surface);
-	}
-
-	.invites h2 {
-		margin-top: 1rem;
-	}
-
-	.invite {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem 1rem;
-		padding: 0.6rem 0;
+		align-items: flex-start;
+		gap: 0.7rem;
+		padding: 0.85rem 1rem;
+		background: var(--facet-1);
+		cursor: pointer;
+		clip-path: var(--cut-s);
+		transition:
+			background 0.15s,
+			box-shadow 0.15s;
 	}
 
-	.invite + .invite {
-		border-top: 1px solid var(--line);
+	.choice:hover {
+		background: var(--facet-2);
 	}
 
-	.invite div:first-child {
+	.choice:has(input:checked) {
+		background: var(--white);
+		box-shadow: inset 0 0 0 1.5px var(--ink);
+	}
+
+	.choice:has(input:focus-visible) {
+		box-shadow: inset 0 0 0 2px var(--red);
+	}
+
+	.choice input {
+		margin: 0.3rem 0 0;
+		outline: none;
+	}
+
+	.choice span {
 		display: flex;
 		flex-direction: column;
+		gap: 0.15rem;
+		color: var(--muted);
+		font-size: 0.88rem;
+		line-height: 1.4;
 	}
 
-	.answer {
-		display: flex;
-		gap: 0.4rem;
+	.choice b {
+		color: var(--ink);
+		font-size: 1rem;
+		font-weight: 500;
 	}
 
-	.small {
-		padding: 0.3rem 0.9rem;
-		font-size: 0.9rem;
-	}
+	@media (max-width: 560px) {
+		fieldset {
+			grid-template-columns: 1fr;
+		}
 
-	.notice {
-		margin-top: 1.5rem;
-	}
-
-	.error {
-		color: var(--collar);
+		.tags {
+			display: none;
+		}
 	}
 </style>
