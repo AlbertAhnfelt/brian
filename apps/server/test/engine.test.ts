@@ -539,6 +539,104 @@ describe('stopping', () => {
 	});
 });
 
+/**
+ * The garbled albert-mattis BRIAN.md (2026-12-15): a file already held an agent's edit while the
+ * device's document didn't, so the device took that edit for its own and sent it again. Yjs kept
+ * both copies, letter by letter: "alberalbertaahnfnfelt".
+ */
+describe('a file that already holds a change from Brian', () => {
+	const etag = async (token: string, path: string) => /^etag: (\S+)/m.exec((await tool(token, 'read_page', { path })).text)![1];
+	const before = 'Shared context for albert and mattis.\nOne folder per project.\n';
+	const after = 'Shared context for albertahnfelt and mattis (the project group).\nOne folder per project: Time Series Analysis, Financial Statistics.\n';
+
+	it("doesn't send it again when the saved state fell behind the file (the app closed mid-write)", async () => {
+		const token = await user('ann');
+		const laptop = new Device(token);
+		await laptop.start();
+		await laptop.save('guide.md', before);
+		await quiet(laptop);
+		const behind = structuredClone(laptop.store.pages);
+		expect((await tool(token, 'write_page', { path: 'guide.md', content: after, expected_etag: await etag(token, 'guide.md') })).isError).toBe(false);
+		await quiet(laptop);
+		expect(laptop.files.files.get('guide.md')).toBe(after);
+		await laptop.stop();
+		laptop.store.pages = behind; // The file was written; saving the page's state never landed.
+		await laptop.start();
+		await quiet(laptop);
+		await quiet(laptop);
+		expect(await read(token, 'guide.md')).toBe(after);
+		expect(laptop.files.files.get('guide.md')).toBe(after);
+		expect(laptop.events).toContain('merge.already_on_disk');
+	});
+
+	it("doesn't send it again when something else wrote it to the file first", async () => {
+		const token = await user('ann');
+		const laptop = new Device(token);
+		const held: Uint8Array[] = [];
+		let deliver: ((frame: Uint8Array) => void) | null = null;
+		let holding = false;
+		laptop.wrap = (connect) => (handlers) => {
+			deliver = handlers.message;
+			return connect({ ...handlers, message: (frame) => {
+					if (holding && decodeFrame(frame).header.t === 'page') held.push(frame);
+					else handlers.message(frame);
+				}
+			});
+		};
+		await laptop.start();
+		await laptop.save('guide.md', before);
+		await quiet(laptop);
+		holding = true;
+		expect((await tool(token, 'write_page', { path: 'guide.md', content: after, expected_etag: await etag(token, 'guide.md') })).isError).toBe(false);
+		await quiet(laptop);
+		expect(held.length).toBe(1);
+		// Another writer (a second engine for the same folder, say) put Brian's text in the file first.
+		laptop.files.files.set('guide.md', after);
+		holding = false;
+		deliver!(held[0]);
+		await quiet(laptop);
+		await quiet(laptop);
+		expect(await read(token, 'guide.md')).toBe(after);
+		expect(laptop.files.files.get('guide.md')).toBe(after);
+	});
+
+	it("keeps the user's own edit, once, when the file has Brian's change and theirs", async () => {
+		const token = await user('ann');
+		const laptop = new Device(token);
+		await laptop.start();
+		await laptop.save('guide.md', before);
+		await quiet(laptop);
+		const behind = structuredClone(laptop.store.pages);
+		expect((await tool(token, 'write_page', { path: 'guide.md', content: after, expected_etag: await etag(token, 'guide.md') })).isError).toBe(false);
+		await quiet(laptop);
+		await laptop.stop();
+		laptop.store.pages = behind;
+		laptop.files.files.set('guide.md', `${after}My own line.\n`); // Edited while the app was closed.
+		await laptop.start();
+		await quiet(laptop);
+		await quiet(laptop);
+		expect(await read(token, 'guide.md')).toBe(`${after}My own line.\n`);
+		expect(laptop.files.files.get('guide.md')).toBe(`${after}My own line.\n`);
+	});
+
+	it('still merges a real offline edit with a change from Brian made meanwhile', async () => {
+		const token = await user('ann');
+		const laptop = new Device(token);
+		await laptop.start();
+		await laptop.save('plan.md', 'top\nmiddle\nbottom\n');
+		await quiet(laptop);
+		await laptop.stop();
+		expect((await tool(token, 'edit_page', { path: 'plan.md', old_string: 'top\n', new_string: 'top, from an agent\n' })).isError).toBe(false);
+		laptop.files.files.set('plan.md', 'top\nmiddle\nbottom, edited offline\n');
+		await laptop.start();
+		await quiet(laptop);
+		await quiet(laptop);
+		const merged = 'top, from an agent\nmiddle\nbottom, edited offline\n';
+		expect(await read(token, 'plan.md')).toBe(merged);
+		expect(laptop.files.files.get('plan.md')).toBe(merged);
+	});
+});
+
 describe('viewers and many devices', () => {
 	it("syncs a shared brian to a viewer, whose own edits never leave and last until the next update", async () => {
 		const owner = await signedInUser(`own-${crypto.randomUUID().slice(0, 6)}@example.com`, `own${crypto.randomUUID().slice(0, 6)}`);
