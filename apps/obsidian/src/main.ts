@@ -9,6 +9,12 @@ import { format, PluginLog, type LogFn } from './log';
 import { SubbriansPin } from './pin';
 import { IdbStore } from './store';
 
+/** How long a new copy of the plugin waits for the previous one to stop before starting anyway. */
+const PREVIOUS_STOP_MS = 15_000;
+
+/** Shared by every copy of the plugin loaded in this window: the last one's engines, stopping. */
+const previous: { stopping: Promise<void> | null } = ((globalThis as { __brianPlugin?: { stopping: Promise<void> | null } }).__brianPlugin ??= { stopping: null });
+
 interface Settings {
 	server: string;
 	clientId: string | null;
@@ -148,7 +154,10 @@ export default class BrianPlugin extends Plugin {
 
 	async onunload(): Promise<void> {
 		this.log('info', 'plugin.unload');
-		await this.stopAll();
+		// Obsidian loads the next copy (an update, a reload) without waiting for this one to stop.
+		const stopping = this.stopAll();
+		previous.stopping = stopping.catch(() => undefined);
+		await stopping;
 		await this.saveSettings();
 		await this.logbook.save();
 	}
@@ -363,6 +372,7 @@ export default class BrianPlugin extends Plugin {
 		if (this.starting || this.running.size) return;
 		this.starting = true;
 		try {
+			await this.previousStopped();
 			this.problem = this.settings.tokens ? otherSyncTool(this.app) : this.paused ? PAUSED : 'Sign in to start syncing.';
 			if (this.problem) {
 				// Say why out loud: a sync that silently doesn't run looks like a broken one.
@@ -643,6 +653,20 @@ export default class BrianPlugin extends Plugin {
 			await this.app.fileManager.trashFile(folder);
 			new Notice(`Brian: you're no longer in ${running?.brian.name ?? mount}, so its folder was moved to the trash.`, 15_000);
 		}
+	}
+
+	/**
+	 * Waits for the copy of the plugin that ran before this one (in this window, until an update
+	 * or a reload) to stop its engines. Until then they may still write files and saved state, and
+	 * an engine of ours starting meanwhile would take what they write for the user's own edits.
+	 */
+	private async previousStopped(): Promise<void> {
+		const stopping = previous.stopping;
+		if (!stopping) return;
+		const started = Date.now();
+		const timedOut = await Promise.race([stopping.then(() => false), new Promise<boolean>((r) => window.setTimeout(() => r(true), PREVIOUS_STOP_MS))]);
+		if (previous.stopping === stopping) previous.stopping = null;
+		this.log(timedOut ? 'warn' : 'info', 'plugin.previous_stopped', { waitedMs: Date.now() - started, timedOut });
 	}
 
 	private async stopAll(): Promise<void> {
