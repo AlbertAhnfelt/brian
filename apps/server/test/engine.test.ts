@@ -634,6 +634,49 @@ describe('a file that already holds a change from Brian', () => {
 		expect(laptop.files.files.get('guide.md')).toBe(`${after}My own line.\n`);
 	});
 
+	it('keeps a later change from Brian that the file never got', async () => {
+		const token = await user('ann');
+		const laptop = new Device(token);
+		await laptop.start();
+		await laptop.save('guide.md', before);
+		await quiet(laptop);
+		const behind = structuredClone(laptop.store.pages);
+		expect((await tool(token, 'write_page', { path: 'guide.md', content: after, expected_etag: await etag(token, 'guide.md') })).isError).toBe(false);
+		await quiet(laptop);
+		await laptop.stop();
+		laptop.store.pages = behind; // The file has the first change; the saved state has neither.
+		// A second, smaller change while the app is closed: it must not be taken back.
+		expect((await tool(token, 'edit_page', { path: 'guide.md', old_string: 'Shared context', new_string: 'Shared notes' })).isError).toBe(false);
+		await laptop.start();
+		await quiet(laptop);
+		await quiet(laptop);
+		const both = after.replace('Shared context', 'Shared notes');
+		expect(await read(token, 'guide.md')).toBe(both);
+		expect(laptop.files.files.get('guide.md')).toBe(both);
+	});
+
+	it("keeps the user's line and a later, larger change from Brian that the file never got", async () => {
+		const token = await user('ann');
+		const laptop = new Device(token);
+		await laptop.start();
+		await laptop.save('guide.md', `Intro.\n\n${before}`);
+		await quiet(laptop);
+		const behind = structuredClone(laptop.store.pages);
+		expect((await tool(token, 'edit_page', { path: 'guide.md', old_string: 'albert and', new_string: 'albertahnfelt and' })).isError).toBe(false);
+		await quiet(laptop);
+		await laptop.stop();
+		laptop.store.pages = behind;
+		laptop.files.files.set('guide.md', `${laptop.files.files.get('guide.md')}My own line.\n`);
+		const later = 'Intro, rewritten by an agent at much greater length than the first change.';
+		expect((await tool(token, 'edit_page', { path: 'guide.md', old_string: 'Intro.', new_string: later })).isError).toBe(false);
+		await laptop.start();
+		await quiet(laptop);
+		await quiet(laptop);
+		const all = `${later}\n\n${before.replace('albert and', 'albertahnfelt and')}My own line.\n`;
+		expect(await read(token, 'guide.md')).toBe(all);
+		expect(laptop.files.files.get('guide.md')).toBe(all);
+	});
+
 	it('still merges a real offline edit with a change from Brian made meanwhile', async () => {
 		const token = await user('ann');
 		const laptop = new Device(token);
