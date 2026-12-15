@@ -472,6 +472,21 @@ describe('hardening', () => {
 		expect(Y.decodeStateVector(Y.encodeStateVectorFromUpdate(record.state)).size).toBe(1);
 	});
 
+	it("gives agents' edits one Yjs client, not a new one per edit", async () => {
+		const token = await user('ann');
+		const laptop = new Device(token);
+		await laptop.start();
+		await laptop.save('a.md', 'one\n');
+		await quiet(laptop);
+		for (const word of ['two', 'three', 'four']) {
+			expect((await tool(token, 'edit_page', { path: 'a.md', old_string: '\n', new_string: ` ${word}\n` })).isError).toBe(false);
+		}
+		await quiet(laptop);
+		expect(laptop.files.files.get('a.md')).toBe('one two three four\n');
+		const [record] = [...laptop.store.pages.values()].filter((p) => p.path === 'a.md');
+		expect(Y.decodeStateVector(Y.encodeStateVectorFromUpdate(record.state)).size).toBe(2); // The laptop and Brian.
+	});
+
 	it('compares everything when the server is behind the device, and loses nothing', async () => {
 		const token = await user('ann');
 		const laptop = new Device(token);
