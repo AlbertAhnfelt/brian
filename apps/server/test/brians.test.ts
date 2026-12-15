@@ -513,6 +513,6 @@ describe('the root BRIAN.md', () => {
 
 		const hits = (await tool(bo.token, 'search', { query: 'rules' })).text;
 		expect(hits).toContain(`subbrians/course/ch1.md (subbrian "course", you're a viewer)`);
-		expect(hits).toMatch(/^notes\.md$/m);
+		expect(hits).toMatch(/^notes\.md · changed /m);
 	});
 });
