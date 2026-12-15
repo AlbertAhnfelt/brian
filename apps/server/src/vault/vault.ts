@@ -1466,8 +1466,14 @@ export class Vault extends DurableObject<Env> {
 		);
 	}
 
-	private newDoc(): Y.Doc {
+	/**
+	 * A document holding `state`, making its own edits as this brian's one Yjs client. The id is
+	 * set after the state goes in: Yjs gives a document a new random id when an update brings in
+	 * edits made under its own, so setting it first gave every agent edit a client of its own.
+	 */
+	private newDoc(state?: Uint8Array): Y.Doc {
 		const doc = new Y.Doc();
+		if (state) Y.applyUpdate(doc, state);
 		doc.clientID = this.sql.exec<{ value: number }>(`SELECT value FROM meta WHERE key = 'client'`).one().value;
 		return doc;
 	}
@@ -1483,9 +1489,7 @@ export class Vault extends DurableObject<Env> {
 			state.set(part, offset);
 			offset += part.length;
 		}
-		const doc = this.newDoc();
-		Y.applyUpdate(doc, state);
-		return doc;
+		return this.newDoc(state);
 	}
 
 	private hasDoc(pageId: string): boolean {

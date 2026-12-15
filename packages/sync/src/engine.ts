@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { foldPath, normalizeText, numbered } from './paths';
 import { decodeFrame, encodeFrame, MAX_PULL, type ErrorCode, type FeedEntry, type PulledPage } from './protocol';
-import { mergeTexts, setText, TEXT } from './text';
+import { mergeTexts, setText, splices, TEXT } from './text';
 
 /**
  * The files of one brian on this device, with paths relative to the brian's folder ("notes/a.md").
@@ -157,6 +157,12 @@ export class BrianSync {
 	/** Pages with something to send. */
 	private pending = new Set<string>();
 	/**
+	 * Pages whose file changed while the app was closed, not yet taken in. Taken in once Brian's
+	 * version has been pulled (see `merge`): the file may hold a change from Brian that the saved
+	 * state never got, which must not go up again as the user's own.
+	 */
+	private unread = new Set<string>();
+	/**
 	 * Renames this engine made whose report hasn't come back yet ("from\nto", folded → how many).
 	 * The app reports every rename, the engine's own included, and that report is handled only
 	 * after the step that made it. By then another page may have taken the old name (a catch-up
@@ -255,6 +261,8 @@ export class BrianSync {
 		return this.exclusive(async () => {
 			const text = await this.options.files.read(path);
 			if (text === null) return;
+			const page = this.byPath(path);
+			if (page && this.unread.has(page.id)) return; // Taken in after the catch-up, with Brian's version at hand.
 			await this.ingest(path, normalizeText(text));
 			this.flushSoon();
 		});
@@ -378,7 +386,7 @@ export class BrianSync {
 			const page = this.byPath(path);
 			if (page) {
 				present.add(page.id);
-				await this.ingest(path, normalizeText(text));
+				if (normalizeText(text) !== page.text && !this.options.readOnly) this.unread.add(page.id);
 			} else {
 				unknown.set(path, normalizeText(text));
 			}
@@ -398,6 +406,7 @@ export class BrianSync {
 		}
 		for (const path of unknown.keys()) this.candidates.set(foldPath(path), path);
 		if (unknown.size) this.log('info', 'scan.unknown_files', { count: unknown.size });
+		if (this.unread.size) this.log('info', 'scan.changed_files', { count: this.unread.size });
 	}
 
 	/** Drops a page locally; `tombstone` also deletes it on the server when next connected. */
@@ -405,6 +414,7 @@ export class BrianSync {
 		this.pages.delete(page.id);
 		this.paths.delete(foldPath(page.path));
 		this.pending.delete(page.id);
+		this.unread.delete(page.id);
 		await this.options.store.deletePage(page.id);
 		if (tombstone && !page.unsent) {
 			const seen = Y.encodeStateVector(page.doc);
@@ -454,11 +464,37 @@ export class BrianSync {
 		if (page.dirty) this.flushSoon();
 	}
 
-	/** Applies remote updates to a page and writes the result, first taking in the file as it is now. */
+	/**
+	 * Applies remote updates to a page and writes the result, first taking in the file as it is now.
+	 *
+	 * The file usually differs from the page only by the user's own edits, which go in as edits
+	 * made alongside the remote ones. But the file may already hold the remote change: written by
+	 * another engine for the same folder, or by this one just before the app closed and before
+	 * the page's state was saved. Taken for the user's own edit, that change would go in twice,
+	 * under two Yjs clients, and Yjs keeps both copies letter by letter ("alberalbertaahnfnfelt").
+	 * So when the file is closer to the page with the remote updates than without them, the
+	 * updates go in first and only what's left is the user's.
+	 */
 	private async merge(page: Page, updates: Uint8Array[]): Promise<void> {
-		const disk = await this.options.files.read(page.path);
-		if (disk !== null && !this.options.readOnly) await this.ingest(page.path, normalizeText(disk));
-		for (const update of updates) Y.applyUpdate(page.doc, update);
+		this.unread.delete(page.id);
+		const raw = await this.options.files.read(page.path);
+		const disk = raw === null ? null : normalizeText(raw);
+		let applied = false;
+		if (disk !== null && disk !== page.text && !this.options.readOnly) {
+			const copy = this.doc(Y.encodeStateAsUpdate(page.doc));
+			for (const update of updates) Y.applyUpdate(copy, update);
+			const remote = copy.getText(TEXT).toString();
+			const local = distance(page.text, disk);
+			const fromRemote = remote === page.text ? local : distance(remote, disk);
+			if (fromRemote < local) {
+				this.log('warn', 'merge.already_on_disk', { path: page.path, local, fromRemote, rest: fromRemote > 0 });
+				for (const update of updates) Y.applyUpdate(page.doc, update);
+				page.text = page.doc.getText(TEXT).toString();
+				applied = true;
+			}
+			await this.ingest(page.path, disk);
+		}
+		if (!applied) for (const update of updates) Y.applyUpdate(page.doc, update);
 		const text = page.doc.getText(TEXT).toString();
 		if (text !== page.text || (this.options.readOnly && disk !== text)) {
 			page.text = text;
@@ -710,7 +746,18 @@ export class BrianSync {
 		if (reset) this.log('warn', 'catchup.feed_reset', {});
 		if (latest.size) this.log('info', 'catchup.changes', { from: this.cursor, to: since, pages: latest.size });
 		for (const entry of latest.values()) if (entry.deleted) await this.applyGone(entry.id);
-		await this.pullNow([...latest.values()].filter((e) => !e.deleted).map((e) => e.id));
+		// Files changed while the app was closed are compared with Brian's version, changed or not:
+		// the saved state may be behind the file, and the cursor ahead of both.
+		const pull = new Set([...latest.values()].filter((e) => !e.deleted).map((e) => e.id));
+		for (const id of this.unread) pull.add(id);
+		await this.pullNow([...pull]);
+		// Left unread: unknown to Brian (not sent yet). The file is all there is to go on.
+		for (const id of [...this.unread]) {
+			const page = this.pages.get(id);
+			this.unread.delete(id);
+			const text = page && (await this.options.files.read(page.path));
+			if (page && text !== null && text !== undefined) await this.ingest(page.path, normalizeText(text));
+		}
 		if (reset) {
 			// Pages the reset brian doesn't have: this device's copy may be the only one left, so send it.
 			for (const page of this.pages.values()) {
@@ -818,7 +865,7 @@ export class BrianSync {
 	 * when nothing waits at all: a time claimed too late would make a file's real edits look old.
 	 */
 	private markSynced(): void {
-		if (!this.connection || this.catchingUp || this.full || this.candidates.size || this.pending.size || this.tombstones.size) return;
+		if (!this.connection || this.catchingUp || this.full || this.candidates.size || this.unread.size || this.pending.size || this.tombstones.size) return;
 		if ([...this.pages.values()].some((p) => p.held.length)) return;
 		this.options.onSynced?.(Date.now());
 	}
@@ -944,6 +991,11 @@ export class BrianSync {
 		this.chain = result.catch(() => undefined);
 		return result;
 	}
+}
+
+/** How many characters change between two texts: what the smallest edit from one to the other removes and inserts. */
+function distance(from: string, to: string): number {
+	return splices(from, to).reduce((n, { remove, insert }) => n + remove + insert.length, 0);
 }
 
 function renameKey(from: string, to: string): string {
