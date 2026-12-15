@@ -81,15 +81,16 @@
 	<title>Activity · Brian</title>
 </svelte:head>
 
-<article>
+<article class="plate sheet">
+	<p class="eyebrow">History</p>
 	<h1>Activity</h1>
-	<p>
+	<p class="lede">
 		Who changed what in your Brian and in the subbrians you're in: you, your friends, and the agents you all use. You can undo deletes,
 		moves, new pages and changes to subbrians. Edits can't be undone: Brian doesn't keep a page's earlier text.
 	</p>
 
 	<form method="get" class="filters">
-		<label>
+		<label class="field">
 			Brian
 			<select name="brian">
 				<option value="">All</option>
@@ -99,24 +100,24 @@
 				{/each}
 			</select>
 		</label>
-		<label>
+		<label class="field">
 			Person
 			<input name="person" value={data.filter.person ?? ''} placeholder="username" autocapitalize="none" spellcheck="false" autocomplete="off" />
 		</label>
-		<label>
+		<label class="field">
 			App
 			<input name="app" value={data.filter.app ?? ''} placeholder="Claude, Obsidian, website…" autocomplete="off" />
 		</label>
-		<button class="button ghost small">Filter</button>
-		{#if filtered}<a href="/activity" class="small-print">Clear</a>{/if}
+		<button class="button small">Filter</button>
+		{#if filtered}<a href="/activity" class="clear">Clear</a>{/if}
 	</form>
 
 	{#if !data.entries.length}
-		<p class="muted">{filtered || data.filter.before ? 'Nothing here.' : 'Nothing yet. Changes show up here as you, your agents and your friends make them.'}</p>
+		<p class="empty">{filtered || data.filter.before ? 'Nothing here.' : 'Nothing yet. Changes show up here as you, your agents and your friends make them.'}</p>
 	{/if}
 
 	{#each days as group (group.day)}
-		<h2>{group.day}</h2>
+		<h2 class="day">{group.day}</h2>
 		<ul>
 			{#each group.entries as e (e.key)}
 				<li>
@@ -141,101 +142,122 @@
 	{/each}
 
 	{#if data.before}
-		<p><a href={older}>Older</a></p>
+		<p class="older"><a class="button ghost small" href={older}>Older <span aria-hidden="true">→</span></a></p>
 	{/if}
 </article>
 
 <style>
-	article {
-		max-width: 44rem;
-		padding-top: 3rem;
-	}
-
-	h2 {
-		margin: 2rem 0 0.5rem;
-		font-size: 1.1rem;
-		font-weight: 500;
-	}
-
-	ul {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-	}
-
-	li {
-		display: flex;
-		align-items: baseline;
-		gap: 0.75rem;
-		padding: 0.45rem 0;
-		border-bottom: 1px solid var(--line);
-	}
-
-	.time {
-		flex: none;
-		width: 3rem;
-		font-variant-numeric: tabular-nums;
-	}
-
-	.what {
-		flex: 1;
-		min-width: 0;
-		overflow-wrap: anywhere;
-	}
-
-	code {
-		font-size: 0.85em;
-	}
-
-	p,
-	.muted {
-		color: var(--muted);
-	}
-
+	/* The filters sit together on one grey bar. */
 	.filters {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: flex-end;
-		gap: 0.75rem;
-		margin-top: 1.5rem;
+		gap: 10px;
+		margin-top: 1.75rem;
+		padding: 0.9rem 1rem;
+		background: var(--facet-1);
+		clip-path: var(--cut-m);
 	}
 
-	label {
-		display: flex;
-		flex-direction: column;
-		gap: 0.3rem;
+	.filters .field {
+		flex: 1 1 9rem;
+		font-size: 0.8rem;
+	}
+
+	.filters :is(input, select) {
+		width: 100%;
+		background: var(--white);
+	}
+
+	.filters :is(input, select):hover {
+		background: var(--white);
+		box-shadow: inset 0 0 0 1px var(--facet-3);
+	}
+
+	.filters .button {
+		padding-block: 0.58rem;
+	}
+
+	.clear {
+		align-self: center;
 		color: var(--muted);
 		font-size: 0.85rem;
 	}
 
-	input,
-	select {
-		width: 11rem;
-		max-width: 100%;
-		padding: 0.45rem 0.7rem;
-		border: 1px solid var(--line);
-		border-radius: 0.5rem;
-		background: var(--surface);
-		font: inherit;
-		font-size: 0.95rem;
+	.empty {
+		margin-top: 2rem;
 	}
 
-	.small {
-		padding: 0.3rem 0.8rem;
-		font-size: 0.85rem;
+	/* One heading per day, small and quiet. */
+	.day {
+		margin: 2.5rem 0 0.4rem;
+		color: var(--muted);
+		font-size: 0.78rem;
+		letter-spacing: 0.12em;
+		text-transform: uppercase;
 	}
 
-	.small-print {
-		font-size: 0.85rem;
-	}
-
-	.error {
-		display: block;
-		color: var(--collar);
-	}
-
-	.notice {
-		display: block;
+	li {
+		display: grid;
+		grid-template-columns: 3.1rem minmax(0, 1fr) auto;
+		align-items: baseline;
+		gap: 0.9rem;
+		padding: 0.7rem 0;
+		border-top: 1px solid var(--facet-2);
 		color: var(--ink);
+		font-size: 0.98rem;
+		line-height: 1.5;
+	}
+
+	li:last-child {
+		border-bottom: 1px solid var(--facet-2);
+	}
+
+	.time {
+		font-size: 0.85rem;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.what {
+		overflow-wrap: anywhere;
+	}
+
+	.what strong {
+		font-weight: 500;
+	}
+
+	.what code {
+		padding: 0.05rem 0.3rem;
+		background: var(--facet-1);
+		font-size: 0.78em;
+	}
+
+	.what .muted {
+		font-size: 0.88rem;
+	}
+
+	.what :is(.notice, .error) {
+		display: block;
+		width: fit-content;
+		margin-top: 0.45rem;
+		font-size: 0.88rem;
+	}
+
+	.what .error {
+		padding: 0;
+	}
+
+	.older {
+		margin-top: 1.5rem;
+	}
+
+	@media (max-width: 560px) {
+		li {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+
+		.time {
+			grid-column: 1 / -1;
+		}
 	}
 </style>

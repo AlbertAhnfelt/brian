@@ -17,7 +17,8 @@
 	<title>Analytics · Brian</title>
 </svelte:head>
 
-<article>
+<article class="plate sheet">
+	<p class="eyebrow">Admin</p>
 	<div class="head">
 		<h1>Analytics</h1>
 		<a href="/admin" class="button ghost small" data-sveltekit-reload>refresh</a>
@@ -103,81 +104,38 @@
 </article>
 
 <style>
-	article {
-		max-width: 40rem;
-		padding-top: 3rem;
-	}
-
 	.head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-	}
-
-	h2 {
-		margin: 2.25rem 0 0.75rem;
-		font-size: 1.3rem;
-		font-weight: 500;
-	}
-
-	ul {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-	}
-
-	li {
-		padding: 0.4rem 0;
-		border-bottom: 1px solid var(--line);
-	}
-
-	.row {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: 1rem;
 	}
 
-	.row span:first-child,
-	.muted,
-	.note {
-		color: var(--muted);
-	}
-
-	.row span.ink,
-	.ink {
-		color: var(--ink);
-		font-weight: 500;
-	}
-
-	.note {
-		font-size: 0.85rem;
-	}
-
-	.small {
-		padding: 0.3rem 0.8rem;
-		font-size: 0.85rem;
-	}
-
+	/* The four numbers that matter, big, in one clipped block. */
 	.tiles {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
-		gap: 0.75rem;
-		margin-top: 1.5rem;
+		gap: 2px;
+		margin-top: 1.75rem;
+		clip-path: var(--cut-m);
 	}
 
 	.tiles div {
 		display: flex;
 		flex-direction: column;
-		padding: 0.9rem 1rem;
-		border: 1px solid var(--line);
-		border-radius: 0.75rem;
-		background: var(--surface);
+		gap: 0.2rem;
+		padding: 1rem 1.1rem 0.9rem;
+		background: var(--facet-1);
 	}
 
 	.tiles strong {
-		font-size: 1.8rem;
-		font-weight: 500;
+		color: var(--ink);
+		font-size: 2.4rem;
+		font-variation-settings: 'opsz' 72;
+		font-weight: 400;
+		letter-spacing: -0.02em;
+		line-height: 1;
+		font-variant-numeric: tabular-nums;
 	}
 
 	.tiles span {
@@ -185,11 +143,26 @@
 		font-size: 0.85rem;
 	}
 
+	.row span:first-child {
+		color: var(--muted);
+	}
+
+	.row span.ink {
+		font-variant-numeric: tabular-nums;
+	}
+
+	.note {
+		font-size: 0.85rem;
+	}
+
 	.bars {
 		display: flex;
 		align-items: flex-end;
-		gap: 0.3rem;
+		gap: 4px;
 		height: 10rem;
+		padding: 0.75rem 0.75rem 0.5rem;
+		background: var(--facet-1);
+		clip-path: var(--cut-m);
 	}
 
 	.bar {
@@ -211,11 +184,11 @@
 	.fill {
 		width: 100%;
 		min-height: 2px;
-		border-radius: 3px 3px 0 0;
 		background: var(--tag);
 	}
 
 	.count {
+		color: var(--ink);
 		font-size: 0.75rem;
 	}
 
