@@ -85,6 +85,7 @@ describe('searching a vault', () => {
 		await v.write('plan.md', '# Plan\n\nSome intro.\nPart B: the flow model is done.\n', undefined, agent);
 		const [hit] = await v.search('flow model');
 		expect(hit).toMatchObject({ path: 'plan.md', line: 4 });
+		expect(hit.lineSnippet).toBe('Part B: the **flow** **model** is done.');
 		expect(Date.now() - hit.updatedAt).toBeLessThan(60_000);
 	});
 
@@ -160,7 +161,8 @@ describe('the MCP tools', () => {
 		await tool(ann.token, 'write_page', { path: 'notes/zebra.md', content: 'intro\nzebra notes' });
 		await tool(ann.token, 'write_page', { path: 'subbrians/acme/zebra.md', content: 'zebra plan' });
 		const all = (await tool(ann.token, 'search', { query: 'zebra' })).text;
-		expect(all).toMatch(/notes\/zebra\.md · changed \d{4}-\d\d-\d\d · line 2/);
+		expect(all).toMatch(/notes\/zebra\.md · changed \d{4}-\d\d-\d\d · line 2\n {2}\*\*zebra\*\* notes\n/);
+		expect(all).not.toContain('intro');
 		const inAcme = (await tool(ann.token, 'search', { query: 'zebra', in: 'subbrians/acme/' })).text;
 		expect(inAcme).toContain('subbrians/acme/zebra.md');
 		expect(inAcme).not.toContain('notes/zebra.md');
