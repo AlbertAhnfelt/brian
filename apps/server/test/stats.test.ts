@@ -44,4 +44,24 @@ describe('siteStats', () => {
 		expect(after.recent[1].username).toBe(user.username);
 		expect(after.providers.find((p) => p.provider === 'github')!.count).toBeGreaterThanOrEqual(2);
 	});
+
+	it('counts capture per app over the last 30 days, most-used first', async () => {
+		const { user: a } = await signedInUser('capture-a@example.com');
+		const { user: b } = await signedInUser('capture-b@example.com');
+		const day = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+		const row = (d: string, user: string, app: string, logs: number, brianMd: number, nudges: number) =>
+			env.DB.prepare('INSERT INTO capture_daily (day, user_id, app, calls, logs, brian_md, nudges) VALUES (?, ?, ?, 5, ?, ?, ?)').bind(d, user, app, logs, brianMd, nudges);
+		await env.DB.batch([
+			row(day(0), a.id, 'Zapp', 2, 1, 0),
+			row(day(1), a.id, 'Zapp', 0, 0, 1),
+			row(day(0), b.id, 'Zapp', 1, 0, 0),
+			row(day(0), b.id, 'Yapp', 0, 0, 0),
+			row(day(40), a.id, 'Yapp', 3, 0, 0)
+		]);
+		const { capture30d } = await siteStats(env.DB);
+		expect(capture30d.filter((c) => c.app === 'Zapp' || c.app === 'Yapp')).toEqual([
+			{ app: 'Zapp', activeDays: 3, loggedDays: 2, logs: 3, brianMd: 1, nudges: 1 },
+			{ app: 'Yapp', activeDays: 1, loggedDays: 0, logs: 0, brianMd: 0, nudges: 0 }
+		]);
+	});
 });

@@ -71,6 +71,26 @@
 		</ul>
 	{/if}
 
+	<h2>Capture by app, last 30 days</h2>
+	{#if s.capture30d.length}
+		<ul>
+			{#each s.capture30d as c (c.app)}
+				<li class="row">
+					<span>{c.app}</span>
+					<span class="ink" title="{c.logs} session-log writes">
+						{c.loggedDays} of {c.activeDays} days logged ({Math.round((c.loggedDays / c.activeDays) * 100)}%) · {c.brianMd} BRIAN.md · {c.nudges} nudges
+					</span>
+				</li>
+			{/each}
+		</ul>
+		<p class="note">
+			A day is one user using Brian through that app. Logged: an agent wrote a session log that day. BRIAN.md: changes to subbrians/BRIAN.md,
+			where preferences go. Nudges: reminders to log sent with tool results.
+		</p>
+	{:else}
+		<p class="note">No agent has used Brian since capture counting started.</p>
+	{/if}
+
 	<h2>Newest users</h2>
 	<ul>
 		{#each s.recent as r, i (i)}

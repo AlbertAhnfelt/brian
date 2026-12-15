@@ -33,6 +33,12 @@ export interface SiteStats {
 	recent: { username: string | null; joinedAt: number }[];
 	/** Shared-brian actions in the last 30 days, by app ("website" or an agent's name). */
 	sources30d: { source: string; count: number }[];
+	/**
+	 * Automatic capture in the last 30 days, per app: days a user used Brian through it (`activeDays`,
+	 * one per user and day), how many of those got a session log, changes to subbrians/BRIAN.md
+	 * (preferences and facts about the user), and nudges sent. Most-used apps first.
+	 */
+	capture30d: { app: string; activeDays: number; loggedDays: number; logs: number; brianMd: number; nudges: number }[];
 }
 
 const DAY = 86_400;
@@ -49,7 +55,7 @@ export async function siteStats(db: D1Database, now = Math.floor(Date.now() / 10
 	const ms = now * 1000;
 	const since = now - weeks * 7 * DAY;
 	const one = (sql: string, ...args: unknown[]) => db.prepare(sql).bind(...args);
-	const [users, active, sessions, providers, signups, brians, friends, storage, recent, sources] = await db.batch([
+	const [users, active, sessions, providers, signups, brians, friends, storage, recent, sources, capture] = await db.batch([
 		one(
 			`SELECT COUNT(*) AS total, COUNT(username) AS withUsername,
 			 SUM(created_at >= ?1) AS new24h, SUM(created_at >= ?2) AS new7d, SUM(created_at >= ?3) AS new30d FROM users`,
@@ -78,7 +84,12 @@ export async function siteStats(db: D1Database, now = Math.floor(Date.now() / 10
 		one('SELECT COUNT(*) AS n FROM friends'),
 		one('SELECT COALESCE(SUM(bytes), 0) AS n FROM storage'),
 		one('SELECT username, created_at AS joinedAt FROM users ORDER BY created_at DESC, rowid DESC LIMIT 20'),
-		one('SELECT source, COUNT(*) AS count FROM activity WHERE at >= ? GROUP BY source ORDER BY count DESC LIMIT 20', ms - 30 * DAY * 1000)
+		one('SELECT source, COUNT(*) AS count FROM activity WHERE at >= ? GROUP BY source ORDER BY count DESC LIMIT 20', ms - 30 * DAY * 1000),
+		one(
+			`SELECT app, COUNT(*) AS activeDays, SUM(logs > 0) AS loggedDays, SUM(logs) AS logs, SUM(brian_md) AS brianMd, SUM(nudges) AS nudges
+			 FROM capture_daily WHERE day >= ? GROUP BY app ORDER BY activeDays DESC LIMIT 20`,
+			new Date((now - 29 * DAY) * 1000).toISOString().slice(0, 10)
+		)
 	]);
 	const first = <T>(result: D1Result<unknown>) => result.results[0] as T;
 	const u = first<{ total: number; withUsername: number; new24h: number | null; new7d: number | null; new30d: number | null }>(users);
@@ -108,6 +119,7 @@ export async function siteStats(db: D1Database, now = Math.floor(Date.now() / 10
 		friendships: first<{ n: number }>(friends).n,
 		storageBytes: first<{ n: number }>(storage).n,
 		recent: recent.results as SiteStats['recent'],
-		sources30d: sources.results as SiteStats['sources30d']
+		sources30d: sources.results as SiteStats['sources30d'],
+		capture30d: capture.results as SiteStats['capture30d']
 	};
 }
