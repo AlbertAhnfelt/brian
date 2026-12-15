@@ -29,6 +29,7 @@ import {
 	repairPath,
 	VaultError
 } from './paths';
+import { bestLine, insertion, linesOf, markLine, queryWords, wordsIn } from './lines';
 
 export interface Page {
 	/** Stable across renames. */
@@ -61,9 +62,24 @@ export interface Listing {
 export type SearchHit = {
 	path: string;
 	snippet: string;
-	/** BM25 rank: lower is better. Comparable enough across vaults to merge results. */
+	/** BM25 rank, nudged up for recent pages: lower is better. Comparable enough across vaults to merge results. */
 	score: number;
+	/** When the page last changed (ms). */
+	updatedAt: number;
+	/** The 1-based line the match is on (the line holding most of the words), or null if no line holds a word as typed. */
+	line: number | null;
 };
+
+/** How to search: only inside a folder or one page (`within`), and by relevance or newest first. */
+export interface SearchOptions {
+	/** A folder ("notes/", "" for everything) or one page ("notes/plan.md"): its matching lines. */
+	within?: string;
+	sort?: 'relevance' | 'recent';
+}
+
+/** How much a page just changed weighs over an old one, and how fast that fades (half-life in days). */
+const RECENCY_BOOST = 0.5;
+const RECENCY_HALF_LIFE_DAYS = 30;
 
 /** Who made a change: the user, and what they used ("Obsidian", "Claude", "brian" for Brian itself). */
 export interface Author {
@@ -324,19 +340,60 @@ export class Vault extends DurableObject<Env> {
 	}
 
 	/** Full-text search over paths and contents, best matches first. `marks` go around each match in the snippet. */
-	search(query: string, limit = 20, marks: [string, string] = ['**', '**']): SearchHit[] {
+	search(query: string, limit = 20, marks: [string, string] = ['**', '**'], options: SearchOptions = {}): SearchHit[] {
 		const match = ftsQuery(query);
 		if (!match) return [];
-		return this.sql
-			.exec<SearchHit>(
-				`SELECT path, snippet(pages_fts, 1, ?, ?, '…', 16) AS snippet, bm25(pages_fts, 5.0, 1.0) AS score
-				 FROM pages_fts WHERE pages_fts MATCH ? ORDER BY score LIMIT ?`,
+		const max = Math.min(Math.max(limit, 1), LIMITS.searchResults);
+		const within = (options.within ?? '').trim();
+		if (/\.md$/i.test(within)) return this.searchPage(within, query, max, marks);
+		const folder = foldPath(normalizePrefix(within));
+		const recent = options.sort === 'recent';
+		// By relevance, more candidates than asked for, so the recency nudge can reorder them.
+		const rows = this.sql
+			.exec<{ path: string; snippet: string; score: number; updated_at: number }>(
+				`SELECT f.path AS path, snippet(pages_fts, 1, ?1, ?2, '…', 16) AS snippet, bm25(pages_fts, 5.0, 1.0) AS score, p.updated_at AS updated_at
+				 FROM pages_fts f JOIN pages p ON p.path = f.path
+				 WHERE pages_fts MATCH ?3 AND substr(p.fold, 1, length(?4)) = ?4
+				 ORDER BY ${recent ? 'p.updated_at DESC' : 'score'} LIMIT ?5`,
 				marks[0],
 				marks[1],
 				match,
-				Math.min(Math.max(limit, 1), LIMITS.searchResults)
+				folder,
+				recent ? max : Math.min(max * 3, LIMITS.searchResults * 3)
 			)
 			.toArray();
+		const now = Date.now();
+		const hits = rows.map((r) => {
+			const days = Math.max(0, now - r.updated_at) / 86_400_000;
+			const nudge = 1 + RECENCY_BOOST * 0.5 ** (days / RECENCY_HALF_LIFE_DAYS);
+			// BM25 is negative, better the lower: scaling it up moves a page up.
+			return { path: r.path, snippet: r.snippet, score: r.score * nudge, updatedAt: r.updated_at, line: null as number | null };
+		});
+		if (!recent) hits.sort((a, b) => a.score - b.score);
+		const top = hits.slice(0, max);
+		const words = queryWords(query);
+		for (const hit of top) {
+			const content = this.sql.exec<{ content: string }>(`SELECT content FROM pages WHERE path = ?`, hit.path).one().content;
+			hit.line = bestLine(content, words);
+		}
+		return top;
+	}
+
+	/**
+	 * Search inside one page: its lines holding every word, in page order; or, if no line holds
+	 * them all, the lines holding most of them. Like grep, with line numbers.
+	 */
+	private searchPage(path: string, query: string, limit: number, marks: [string, string]): SearchHit[] {
+		const page = this.read(path);
+		const words = queryWords(query);
+		if (!words.length) return [];
+		const counted = linesOf(page.content).map((text, i) => ({ text, line: i + 1, n: wordsIn(text, words) }));
+		const most = Math.max(0, ...counted.map((c) => c.n));
+		if (most === 0) return [];
+		return counted
+			.filter((c) => c.n === most)
+			.slice(0, limit)
+			.map((c) => ({ path: page.path, snippet: markLine(c.text, words, marks), score: -c.n, updatedAt: page.updatedAt, line: c.line }));
 	}
 
 	read(path: string): Page {
@@ -402,6 +459,40 @@ export class Vault extends DurableObject<Env> {
 			checkSize(changed.content);
 			return changed;
 		}));
+	}
+
+	/**
+	 * Adds text on lines of its own: at the end of the page, or after line `afterLine` (0 for the
+	 * top), which needs the etag of the read that showed that line, so it can't land in a page that
+	 * has moved on. At the end, a page that doesn't exist yet is created. One splice, like an edit:
+	 * other devices' concurrent edits merge around it.
+	 */
+	append(path: string, text: string, afterLine?: number, expectedEtag?: string, by: Author = BRIAN): Page & { created: boolean } {
+		return this.commit(() => {
+			const key = normalizePath(path);
+			const addition = normalizeText(text);
+			if (!addition.trim()) throw new VaultError('Nothing to add: content is empty.');
+			const page = this.find(key);
+			if (afterLine !== undefined) {
+				if (!page) throw new VaultError(`No page at "${key}" to add to.`);
+				if (expectedEtag === undefined) throw new VaultError('after_line needs the etag from the read_page that showed you that line.');
+			}
+			if (expectedEtag !== undefined && page && page.etag !== expectedEtag) {
+				throw new VaultError(`"${page.path}" changed since you read it, so its line numbers may have moved. Read it again and retry.`);
+			}
+			if (!page) {
+				const created = this.inExistingFolders(key);
+				this.checkCanCreate(created);
+				const body = addition.endsWith('\n') ? addition : `${addition}\n`;
+				checkSize(body);
+				return { ...this.warned(this.create(created, body, by)), created: true };
+			}
+			const { index, insert } = insertion(page.content, addition, afterLine);
+			checkSize(page.content, insert.length);
+			const changed = this.change(page, [{ index, remove: 0, insert }], by);
+			checkSize(changed.content);
+			return { ...this.warned(changed), created: false };
+		});
 	}
 
 	/** Renames a page, keeping its id and history. */

@@ -1,6 +1,6 @@
 import { agentRules, LEGACY_FOLDER, rootBrianRules, SUBBRIANS, SUBBRIANS_DIR, subbrianDir, type BrianSummary } from '@brian/shared';
 import { foldPath, normalizePath, normalizePrefix, VaultError } from '../vault/paths';
-import type { Author, FolderEntry, Listing, Page, SearchHit, Vault } from '../vault/vault';
+import type { Author, FolderEntry, Listing, Page, SearchHit, SearchOptions, Vault } from '../vault/vault';
 import { membershipsOf, personalVault, type Bindings } from './members';
 
 /** "subbrians/<mount>/" at the start of a path, with the mount. */
@@ -101,20 +101,43 @@ export class Brian {
 		return { folders, files: own.files };
 	}
 
-	/** Searches every brian at once and merges the hits by score. */
-	async search(query: string, limit = 20, marks?: [string, string]): Promise<(SearchHit & { brian: BrianSummary | null })[]> {
+	/**
+	 * Searches every brian at once and merges the hits, by score or newest first. `within` narrows
+	 * it to a folder or one page, as the user sees paths: only the brians it reaches are asked.
+	 */
+	async search(query: string, limit = 20, marks?: [string, string], options: SearchOptions = {}): Promise<(SearchHit & { brian: BrianSummary | null })[]> {
 		this.ready();
-		const targets: { vault: DurableObjectStub<Vault>; outer: string; brian: BrianSummary | null }[] = [
-			{ vault: this.personal(), outer: '', brian: null },
-			...this.brians.map((b) => this.targetOf(b, ''))
-		];
+		const targets = this.searchTargets(options.within ?? '');
 		const results = await Promise.all(
-			targets.map(async ({ vault, outer, brian }) => (await vault.search(query, limit, marks)).map((hit) => ({ ...hit, path: outer + hit.path, brian })))
+			targets.map(async ({ vault, outer, brian, within }) =>
+				(await vault.search(query, limit, marks, { ...options, within })).map((hit) => ({ ...hit, path: outer + hit.path, brian }))
+			)
 		);
 		return results
 			.flat()
-			.sort((a, b) => a.score - b.score)
+			.sort(options.sort === 'recent' ? (a, b) => b.updatedAt - a.updatedAt : (a, b) => a.score - b.score)
 			.slice(0, limit);
+	}
+
+	/** Which vaults a search `within` a folder or page reaches, and what to search inside each. */
+	private searchTargets(within: string): { vault: DurableObjectStub<Vault>; outer: string; brian: BrianSummary | null; within: string }[] {
+		const everything = [
+			{ vault: this.personal(), outer: '', brian: null, within: '' },
+			...this.brians.map((b) => ({ ...this.targetOf(b, ''), within: '' }))
+		];
+		const given = within.trim();
+		if (!given) return everything;
+		if (/\.md$/i.test(given)) {
+			const target = this.route(given);
+			return [{ ...target, within: target.inner }];
+		}
+		const folder = current(normalizePrefix(given));
+		// subbrians/ itself holds every subbrian, and the user's own pages filed under it.
+		if (foldPath(folder) === SUBBRIANS_DIR) return [{ ...everything[0], within: folder }, ...everything.slice(1)];
+		const mounted = MOUNTED.exec(folder);
+		const brian = mounted && this.mount(mounted[1]);
+		if (brian) return [{ ...this.targetOf(brian, ''), within: folder.slice(mounted[0].length) }];
+		return [{ ...everything[0], within: folder }];
 	}
 
 	async read(path: string): Promise<Page> {
@@ -143,6 +166,12 @@ export class Brian {
 	async edit(path: string, oldString: string, newString: string, replaceAll = false): Promise<Page> {
 		const target = this.writable(this.route(path));
 		return this.shown(target, await target.vault.edit(target.inner, oldString, newString, replaceAll, this.by));
+	}
+
+	async append(path: string, content: string, afterLine?: number, expectedEtag?: string): Promise<Page & { created: boolean }> {
+		const target = this.writable(this.route(path));
+		const page = await target.vault.append(target.inner, content, afterLine, expectedEtag, this.by);
+		return { ...page, path: target.outer + page.path };
 	}
 
 	async delete(path: string): Promise<void> {
@@ -317,7 +346,8 @@ Always:
 ${agentRules(me)
 	.map((rule) => `- ${rule.replace(/`/g, '')}`)
 	.join('\n')}
-- search only finds pages: read whole pages with read_page before acting on them. To overwrite a page, pass the etag from read_page.
+- search finds pages by their contents and paths, and gives the line each match is on. Read before acting: on a long page, just the lines around the match (read_page with lines), otherwise the whole page. To overwrite a page, pass the etag from read_page.
+- To add to a page (a session log, a list, a time log), use append_page: it needs no read first.
 - Pages from subbrians come labelled as such in read_page and search.
 - activity lists who changed what recently (people and their agents, in every subbrian), for when ${me} asks what happened or what another agent did.
 - The agents' folder used to be called ${LEGACY_FOLDER}/. Paths under ${LEGACY_FOLDER}/ still lead to ${SUBBRIANS_DIR} for now, but always write ${SUBBRIANS_DIR}, and update any memory or instructions of yours that say ${LEGACY_FOLDER}/.
