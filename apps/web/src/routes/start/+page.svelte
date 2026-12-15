@@ -71,7 +71,9 @@
 	<title>Get started · Brian</title>
 </svelte:head>
 
-<article>
+<div class="perch">
+<img class="pup" src="/brand/pup-sit.svg" alt="" width="220" height="157" />
+<article class="plate">
 	<p class="eyebrow">Get started</p>
 	<h1>{allDone ? `You're all set, ${data.username}` : `Welcome to Brian, ${data.username}`}</h1>
 	<p class="lede">
@@ -87,7 +89,7 @@
 		</div>
 		<div class="arrows" aria-hidden="true"><span>⇄</span><small>syncs live</small></div>
 		<div class="node brian">
-			<span class="tag" aria-hidden="true"></span>
+			<img class="mark" src="/brand/mark-on-light.svg" alt="" width="40" height="40" />
 			<strong>Your Brian</strong>
 			<span>markdown pages</span>
 		</div>
@@ -370,46 +372,64 @@
 		<b>Settings → Brian → Copy log</b> copies what the plugin did, without any note text, to paste into it.
 	</p>
 </article>
+</div>
 
 <style>
-	article {
-		max-width: 42rem;
-		margin: 0 auto;
-		padding-top: 2.5rem;
+	.perch {
+		position: relative;
+		width: 100%;
+		max-width: 50rem;
+		margin: 110px auto 0;
 	}
 
-	.eyebrow {
-		margin: 0 0 0.25rem;
-		color: var(--muted);
-		font-size: 0.85rem;
-		letter-spacing: 0.08em;
-		text-transform: uppercase;
+	/* On the left, where the header is empty, looking into the page. */
+	.pup {
+		position: absolute;
+		left: 18px;
+		bottom: calc(100% - 9px);
+		width: 220px;
+		height: auto;
+		pointer-events: none;
+	}
+
+	article {
+		padding: clamp(28px, 6vw, 64px);
+	}
+
+	h1 {
+		max-width: 16ch;
 	}
 
 	.lede {
+		margin: 1rem 0 0;
 		color: var(--muted);
-		font-size: 1.1rem;
+		font-size: 1.12rem;
 	}
 
 	h2 {
-		margin: 3rem 0 1rem;
-		font-size: 1.5rem;
-		font-weight: 500;
+		margin: 3.5rem 0 1rem;
+		font-size: 1.6rem;
 	}
 
 	h3 {
-		margin: 1.75rem 0 0.25rem;
+		margin: 1.75rem 0 0.35rem;
 		font-size: 1.1rem;
 		font-weight: 600;
+		letter-spacing: -0.01em;
 	}
 
 	code {
-		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-		font-size: 0.82em;
+		padding: 0.05rem 0.3rem;
+		background: var(--facet-1);
+		font-size: 0.8em;
 	}
 
 	a {
-		text-underline-offset: 2px;
+		text-decoration-color: var(--facet-4);
+	}
+
+	a:hover {
+		text-decoration-color: currentColor;
 	}
 
 	/* ---- The picture of how it fits together ---- */
@@ -419,11 +439,11 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.5rem;
-		margin: 2rem 0;
-		padding: 1.25rem;
-		border: 1px solid var(--line);
-		border-radius: 1rem;
-		background: var(--surface);
+		margin: 2.25rem 0;
+		padding: 1.75rem 1.25rem;
+		background: var(--ink) url('/brand/pattern-dark-lined.svg') 0 0 / 240px 240px;
+		color: var(--white);
+		clip-path: var(--cut-m);
 	}
 
 	.node {
@@ -431,8 +451,13 @@
 		flex: 1;
 		flex-direction: column;
 		align-items: center;
-		gap: 0.15rem;
+		gap: 0.2rem;
+		max-width: 11rem;
+		padding: 0.9rem 0.75rem;
+		background: var(--white);
+		color: var(--ink);
 		text-align: center;
+		clip-path: var(--cut-s);
 	}
 
 	.node span:last-child {
@@ -441,28 +466,21 @@
 	}
 
 	.icon {
-		font-size: 1.3rem;
-		line-height: 1.4rem;
+		height: 40px;
+		font-size: 1.5rem;
+		line-height: 40px;
 	}
 
-	.node .tag {
-		width: 1.1rem;
-		height: 1.1rem;
-		margin: 0.15rem 0;
-		border: 1.5px solid var(--ink);
-		border-radius: 50%;
-		background: var(--tag);
-	}
-
-	.brian strong {
-		color: var(--collar);
+	.mark {
+		width: 40px;
+		height: 40px;
 	}
 
 	.arrows {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		color: var(--muted);
+		color: var(--muted-on-dark);
 	}
 
 	.arrows span {
@@ -471,20 +489,25 @@
 	}
 
 	.arrows small {
-		font-size: 0.7rem;
-		letter-spacing: 0.05em;
+		font-size: 0.68rem;
+		letter-spacing: 0.1em;
 		text-transform: uppercase;
 	}
 
 	@keyframes pulse {
 		50% {
-			color: var(--collar);
+			color: var(--red);
 		}
 	}
 
 	@media (max-width: 34rem) {
 		.flow {
 			flex-direction: column;
+		}
+
+		.node {
+			width: 100%;
+			max-width: none;
 		}
 
 		.arrows span {
@@ -505,32 +528,28 @@
 
 	.bar {
 		flex: 1;
-		height: 0.4rem;
-		border-radius: 999px;
-		background: var(--line);
-		overflow: hidden;
+		height: 6px;
+		background: var(--facet-2);
 	}
 
 	.fill {
 		height: 100%;
-		border-radius: 999px;
-		background: var(--tag);
+		background: var(--red);
 		transition: width 400ms ease;
 	}
 
 	.steps {
 		display: flex;
 		flex-direction: column;
-		gap: 0.6rem;
+		gap: 8px;
 		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
 
 	.step {
-		border: 1px solid var(--line);
-		border-radius: 0.9rem;
-		background: var(--surface);
+		background: var(--facet-1);
+		clip-path: var(--cut-m);
 		scroll-margin-top: 1rem;
 	}
 
@@ -538,8 +557,8 @@
 	.summary {
 		display: flex;
 		align-items: center;
-		gap: 0.85rem;
-		padding: 0.9rem 1.1rem;
+		gap: 0.9rem;
+		padding: 1rem 1.2rem;
 		cursor: pointer;
 		list-style: none;
 	}
@@ -552,31 +571,39 @@
 		display: none;
 	}
 
+	summary:hover .title {
+		text-decoration: underline;
+		text-decoration-color: var(--facet-4);
+		text-underline-offset: 0.2em;
+	}
+
+	summary:focus-visible {
+		outline: none;
+		box-shadow: inset 0 0 0 2px var(--red);
+	}
+
 	.check {
 		display: inline-flex;
 		flex-shrink: 0;
 		align-items: center;
 		justify-content: center;
-		width: 1.7rem;
-		height: 1.7rem;
-		border: 1.5px solid var(--line);
-		border-radius: 50%;
-		color: var(--muted);
-		font-size: 0.85rem;
-		transition:
-			background 200ms ease,
-			border-color 200ms ease;
+		width: 1.9rem;
+		height: 1.9rem;
+		background: var(--white);
+		color: var(--ink);
+		font-size: 0.9rem;
+		clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+		transition: background 200ms ease;
 	}
 
 	.done .check {
-		border-color: var(--ink);
-		background: var(--tag);
-		color: var(--ink);
+		background: var(--ink);
+		color: var(--white);
 	}
 
 	.title {
 		flex: 1;
-		font-size: 1.1rem;
+		font-size: 1.12rem;
 	}
 
 	.done .title {
@@ -589,13 +616,17 @@
 		text-align: right;
 	}
 
+	details[open] summary {
+		padding-bottom: 0.6rem;
+	}
+
 	.body {
-		padding: 0 1.25rem 1.25rem 3.65rem;
+		padding: 0 1.4rem 1.4rem 4rem;
 	}
 
 	@media (max-width: 34rem) {
 		.body {
-			padding-left: 1.1rem;
+			padding-left: 1.2rem;
 		}
 	}
 
@@ -610,14 +641,19 @@
 
 	.howto li {
 		margin: 0.5rem 0;
+		padding-left: 0.2rem;
 		line-height: 1.55;
+	}
+
+	.howto li::marker {
+		color: var(--muted);
 	}
 
 	.callout {
 		margin: 1rem 0;
-		padding: 0.75rem 1rem;
-		border: 1px solid var(--collar);
-		border-radius: 0.6rem;
+		padding: 0.85rem 1.1rem;
+		background: var(--white);
+		box-shadow: inset 3px 0 0 var(--red);
 	}
 
 	.callout ul {
@@ -640,7 +676,7 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.75rem;
-		margin-top: 1rem;
+		margin-top: 1.1rem;
 	}
 
 	.actions .small {
@@ -648,54 +684,72 @@
 	}
 
 	.button.small {
-		padding: 0.35rem 0.9rem;
-		font-size: 0.85rem;
+		padding: 0.45rem 0.95rem;
+		font-size: 0.88rem;
+	}
+
+	.button.ghost.small {
+		background: var(--white);
+	}
+
+	.button.ghost.small:hover {
+		background: var(--facet-2);
 	}
 
 	.ok {
-		font-size: 0.9rem;
+		font-size: 0.92rem;
 	}
 
 	.ok::before {
 		content: '✓ ';
-		color: var(--collar);
+		color: var(--red);
 	}
 
 	.tabs {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.25rem;
-		margin-top: 1rem;
-		border-bottom: 1px solid var(--line);
+		gap: 4px;
+		margin-top: 1.1rem;
+		padding: 4px;
+		background: var(--white);
+		clip-path: var(--cut-s);
 	}
 
 	.tabs button {
-		margin-bottom: -1px;
-		padding: 0.4rem 0.8rem;
+		padding: 0.4rem 0.85rem;
 		border: 0;
-		border-bottom: 2px solid transparent;
 		background: none;
 		color: var(--muted);
 		font: inherit;
-		font-size: 0.95rem;
+		font-size: 0.93rem;
 		cursor: pointer;
+		clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
 	}
 
-	.tabs button.selected {
-		border-bottom-color: var(--collar);
+	.tabs button:hover {
 		color: var(--ink);
 	}
 
+	.tabs button.selected {
+		background: var(--ink);
+		color: var(--white);
+	}
+
+	.tabs button:focus-visible {
+		outline: none;
+		box-shadow: inset 0 0 0 2px var(--red);
+	}
+
 	.tab {
-		padding-top: 0.25rem;
+		padding-top: 0.5rem;
 	}
 
 	.celebrate {
 		margin: 1.25rem 0 0;
-		padding: 0.75rem 1rem;
-		border-radius: 0.6rem;
-		background: var(--surface);
-		border: 1px solid var(--tag);
+		padding: 0.9rem 1.1rem;
+		background: var(--ink);
+		color: var(--white);
+		clip-path: var(--cut-s);
 	}
 
 	/* ---- How Brian works ---- */
@@ -709,23 +763,28 @@
 		color: var(--ink);
 	}
 
+	/* The folder tree, printed on ink like a terminal. */
 	.tree {
-		margin: 1rem 0;
-		padding: 1rem 1.25rem;
-		overflow-x: auto;
-		border: 1px solid var(--line);
-		border-radius: 0.75rem;
-		background: var(--surface);
-		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-		font-size: 0.8rem;
-		line-height: 1.7;
 		display: grid;
 		grid-template-columns: max-content 1fr;
 		column-gap: 2rem;
+		margin: 1.25rem 0;
+		padding: 1.25rem 1.5rem;
+		overflow-x: auto;
+		background: var(--ink);
+		color: var(--white);
+		font-family: var(--mono);
+		font-size: 0.8rem;
+		line-height: 1.8;
+		clip-path: var(--cut-m);
 	}
 
 	.path {
 		white-space: pre;
+	}
+
+	.why {
+		color: var(--muted-on-dark);
 	}
 
 	/* Phones: each note goes under its folder instead of beside it. */
@@ -744,10 +803,6 @@
 		}
 	}
 
-	.why {
-		color: var(--muted);
-	}
-
 	.points,
 	.quotes {
 		padding-left: 1.1rem;
@@ -755,20 +810,38 @@
 
 	.points li,
 	.quotes li {
-		margin: 0.5rem 0;
+		margin: 0.55rem 0;
 		line-height: 1.55;
 	}
 
+	.quotes {
+		padding: 0;
+		list-style: none;
+	}
+
 	.quotes li {
+		padding-left: 1rem;
+		box-shadow: inset 2px 0 0 var(--facet-3);
+		color: var(--ink);
 		font-style: italic;
 	}
 
 	.help {
-		margin-top: 3rem;
+		margin: 3.5rem 0 0;
 		padding-top: 1.25rem;
-		border-top: 1px solid var(--line);
+		border-top: 1px solid var(--facet-2);
 		color: var(--muted);
 		font-size: 0.9rem;
+	}
+
+	@media (max-width: 560px) {
+		.pup {
+			width: 170px;
+		}
+
+		.perch {
+			margin-top: 56px;
+		}
 	}
 
 	@media (prefers-reduced-motion: reduce) {
