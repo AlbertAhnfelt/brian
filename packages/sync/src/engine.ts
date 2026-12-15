@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { foldPath, normalizeText, numbered } from './paths';
 import { decodeFrame, encodeFrame, MAX_PULL, type ErrorCode, type FeedEntry, type PulledPage } from './protocol';
-import { mergeTexts, setText, splices, TEXT } from './text';
+import { applySplices, mergeTexts, setText, splices, TEXT, type Splice } from './text';
 
 /**
  * The files of one brian on this device, with paths relative to the brian's folder ("notes/a.md").
@@ -472,8 +472,11 @@ export class BrianSync {
 	 * another engine for the same folder, or by this one just before the app closed and before
 	 * the page's state was saved. Taken for the user's own edit, that change would go in twice,
 	 * under two Yjs clients, and Yjs keeps both copies letter by letter ("alberalbertaahnfnfelt").
-	 * So when the file is closer to the page with the remote updates than without them, the
-	 * updates go in first and only what's left is the user's.
+	 * So when the file holds remote changes (one of its changes is exactly a remote one, or it is
+	 * closer to the page with the updates than without), the updates go in first. Then the file's
+	 * differences from that go in as the user's, except those that only turn a remote change back
+	 * into the old text: the file lacks that change (it came later, while the app was closed),
+	 * and taking it back would undo Brian's edit.
 	 */
 	private async merge(page: Page, updates: Uint8Array[]): Promise<void> {
 		this.unread.delete(page.id);
@@ -483,20 +486,32 @@ export class BrianSync {
 		if (disk !== null && disk !== page.text && !this.options.readOnly) {
 			const copy = this.doc(Y.encodeStateAsUpdate(page.doc));
 			for (const update of updates) Y.applyUpdate(copy, update);
+			const base = page.text;
 			const remote = copy.getText(TEXT).toString();
-			const local = distance(page.text, disk);
-			const fromRemote = remote === page.text ? local : distance(remote, disk);
-			if (fromRemote < local) {
-				this.log('warn', 'merge.already_on_disk', { path: page.path, local, fromRemote, rest: fromRemote > 0 });
+			const theirs = new Set(regions(base, remote).map(regionKey));
+			const held =
+				remote !== base &&
+				(regions(base, disk).some((region) => theirs.has(regionKey(region))) || distance(remote, disk) < distance(base, disk));
+			if (held) {
 				for (const update of updates) Y.applyUpdate(page.doc, update);
-				page.text = page.doc.getText(TEXT).toString();
 				applied = true;
+				const rest = regions(remote, disk);
+				const own = rest.filter((region) => !undoes(base, remote, region));
+				this.log('warn', 'merge.already_on_disk', { path: page.path, own: own.length, missing: rest.length - own.length });
+				if (own.length) {
+					page.doc.transact(() => applySplices(page.doc.getText(TEXT), toSplices(own)));
+					page.dirty = true;
+					page.refused = null;
+					this.pending.add(page.id);
+				}
+			} else {
+				await this.ingest(page.path, disk);
 			}
-			await this.ingest(page.path, disk);
 		}
 		if (!applied) for (const update of updates) Y.applyUpdate(page.doc, update);
 		const text = page.doc.getText(TEXT).toString();
-		if (text !== page.text || (this.options.readOnly && disk !== text)) {
+		// The file can differ from the page even when the page didn't change: when it already held some remote changes.
+		if (text !== page.text || (disk !== text && (disk !== null || this.options.readOnly))) {
 			page.text = text;
 			await this.options.files.write(page.path, text);
 		}
@@ -994,8 +1009,50 @@ export class BrianSync {
 }
 
 /** How many characters change between two texts: what the smallest edit from one to the other removes and inserts. */
+/** A change to `from`: replace [start, end) with `insert`. Positions are in `from`, so two diffs of it compare. */
+interface Region {
+	start: number;
+	end: number;
+	insert: string;
+}
+
+/** The changes that turn `from` into `to`, as regions of `from`. */
+function regions(from: string, to: string): Region[] {
+	let shift = 0;
+	return splices(from, to).map(({ index, remove, insert }) => {
+		const start = index - shift;
+		shift += insert.length - remove;
+		return { start, end: start + remove, insert };
+	});
+}
+
+/** How much text the smallest edit from `from` to `to` touches. */
 function distance(from: string, to: string): number {
 	return splices(from, to).reduce((n, { remove, insert }) => n + remove + insert.length, 0);
+}
+
+/**
+ * True if `region` (a change to `remote`) mostly turns it back toward `base`: it takes back a
+ * remote change rather than making a new one.
+ */
+function undoes(base: string, remote: string, region: Region): boolean {
+	const changed = remote.slice(0, region.start) + region.insert + remote.slice(region.end);
+	const closer = distance(base, remote) - distance(base, changed);
+	return closer * 2 >= region.end - region.start + region.insert.length;
+}
+
+function regionKey({ start, end, insert }: Region): string {
+	return `${start}:${end}:${insert}`;
+}
+
+/** Regions of one text, in order and apart, as splices applied one after another. */
+function toSplices(list: Region[]): Splice[] {
+	let shift = 0;
+	return list.map(({ start, end, insert }) => {
+		const splice = { index: start + shift, remove: end - start, insert };
+		shift += insert.length - (end - start);
+		return splice;
+	});
 }
 
 function renameKey(from: string, to: string): string {
