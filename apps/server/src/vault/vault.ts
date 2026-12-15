@@ -68,6 +68,8 @@ export type SearchHit = {
 	updatedAt: number;
 	/** The 1-based line the match is on (the line holding most of the words), or null if no line holds a word as typed. */
 	line: number | null;
+	/** That line, shortened around the match, with the marks around each word: what agents see. */
+	lineSnippet?: string;
 };
 
 /** How to search: only inside a folder or one page (`within`), and by relevance or newest first. */
@@ -367,7 +369,7 @@ export class Vault extends DurableObject<Env> {
 			const days = Math.max(0, now - r.updated_at) / 86_400_000;
 			const nudge = 1 + RECENCY_BOOST * 0.5 ** (days / RECENCY_HALF_LIFE_DAYS);
 			// BM25 is negative, better the lower: scaling it up moves a page up.
-			return { path: r.path, snippet: r.snippet, score: r.score * nudge, updatedAt: r.updated_at, line: null as number | null };
+			return { path: r.path, snippet: r.snippet, score: r.score * nudge, updatedAt: r.updated_at, line: null as number | null, lineSnippet: undefined as string | undefined };
 		});
 		if (!recent) hits.sort((a, b) => a.score - b.score);
 		const top = hits.slice(0, max);
@@ -375,6 +377,7 @@ export class Vault extends DurableObject<Env> {
 		for (const hit of top) {
 			const content = this.sql.exec<{ content: string }>(`SELECT content FROM pages WHERE path = ?`, hit.path).one().content;
 			hit.line = bestLine(content, words);
+			if (hit.line !== null) hit.lineSnippet = markLine(linesOf(content)[hit.line - 1], words, marks);
 		}
 		return top;
 	}
@@ -393,7 +396,10 @@ export class Vault extends DurableObject<Env> {
 		return counted
 			.filter((c) => c.n === most)
 			.slice(0, limit)
-			.map((c) => ({ path: page.path, snippet: markLine(c.text, words, marks), score: -c.n, updatedAt: page.updatedAt, line: c.line }));
+			.map((c) => {
+				const snippet = markLine(c.text, words, marks);
+				return { path: page.path, snippet, lineSnippet: snippet, score: -c.n, updatedAt: page.updatedAt, line: c.line };
+			});
 	}
 
 	read(path: string): Page {

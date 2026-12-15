@@ -145,10 +145,10 @@ export async function createServer(): Promise<McpServer> {
 				if (!hits.length) return within ? `No matches in ${within}.` : 'No matches.';
 				if (within && /\.md$/i.test(within.trim())) {
 					const page = hits[0];
-					return [`${page.path}${page.brian ? ` (${label(page.brian)})` : ''} · changed ${day(page.updatedAt / 1000)}`, ...hits.map((h) => `  line ${h.line}: ${h.snippet}`)].join('\n');
+					return [`${page.path}${page.brian ? ` (${label(page.brian)})` : ''} · changed ${day(page.updatedAt / 1000)}`, ...hits.map((h) => `  line ${h.line}: ${h.lineSnippet ?? h.snippet}`)].join('\n');
 				}
 				return hits
-					.map((h) => `${h.path}${h.brian ? ` (${label(h.brian)})` : ''} · changed ${day(h.updatedAt / 1000)}${h.line ? ` · line ${h.line}` : ''}\n  ${h.snippet.replace(/\s+/g, ' ')}`)
+					.map((h) => `${h.path}${h.brian ? ` (${label(h.brian)})` : ''} · changed ${day(h.updatedAt / 1000)}${h.line ? ` · line ${h.line}` : ''}\n  ${(h.lineSnippet ?? h.snippet).replace(/\s+/g, ' ')}`)
 					.join('\n');
 			})
 	);
