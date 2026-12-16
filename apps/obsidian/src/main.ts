@@ -56,6 +56,9 @@ const DEFAULTS: Settings = {
 	pinSubbrians: true
 };
 
+/** A second copy of data.json, in the plugin's folder (see `saveSettings`). */
+const SETTINGS_BACKUP = 'data.backup.json';
+
 /** How often, at most, the last-synced times are written to disk. */
 const SYNCED_SAVE_MS = 60_000;
 
@@ -108,7 +111,7 @@ export default class BrianPlugin extends Plugin {
 		await this.logbook.load();
 		this.log = this.logbook.write;
 		this.log('info', 'plugin.load', { version: this.manifest.version });
-		this.settings = { ...DEFAULTS, ...((await this.loadData()) as Partial<Settings> | null) };
+		this.settings = { ...DEFAULTS, ...(await this.readSettings()) };
 		this.settings.roots ??= {};
 		this.settings.syncedAt ??= {};
 		if (!this.settings.installId) {
@@ -162,8 +165,53 @@ export default class BrianPlugin extends Plugin {
 		await this.logbook.save();
 	}
 
+	/** Settings saves run one after another, so a slow one can't land after a newer one. */
+	private saving: Promise<void> = Promise.resolve();
+
+	private get backupPath(): string {
+		return `${this.manifest.dir}/${SETTINGS_BACKUP}`;
+	}
+
+	/**
+	 * Saves the settings twice, the backup first. Writing a file isn't atomic: if Obsidian is
+	 * killed mid-write (a Windows Update restart, a phone closing the app) the file is left empty,
+	 * and with it this device's sign-in and which sync state is its own. At any moment one of
+	 * the two copies is whole.
+	 */
 	async saveSettings(): Promise<void> {
-		await this.saveData(this.settings);
+		const run = this.saving.then(async () => {
+			const text = JSON.stringify(this.settings);
+			try {
+				await this.app.vault.adapter.write(this.backupPath, text);
+			} catch (error) {
+				this.log('warn', 'settings.backup_failed', { reason: (error as Error).message });
+			}
+			await this.saveData(this.settings);
+		});
+		this.saving = run.catch(() => undefined);
+		await run;
+	}
+
+	/** The saved settings: data.json, or the backup when data.json is missing, empty or cut short. */
+	private async readSettings(): Promise<Partial<Settings>> {
+		const adapter = this.app.vault.adapter;
+		const read = async (path: string): Promise<Partial<Settings> | null> => {
+			try {
+				if (!(await adapter.exists(path))) return null;
+				const parsed = JSON.parse(await adapter.read(path)) as Partial<Settings> | null;
+				return parsed && typeof parsed === 'object' && parsed.installId ? parsed : null;
+			} catch {
+				return null;
+			}
+		};
+		const main = await read(`${this.manifest.dir}/data.json`);
+		if (main) return main;
+		const backup = await read(this.backupPath);
+		if (backup) {
+			this.log('warn', 'settings.restored', { from: SETTINGS_BACKUP });
+			return backup;
+		}
+		return {};
 	}
 
 	// ---- Signing in ----
@@ -402,7 +450,7 @@ export default class BrianPlugin extends Plugin {
 			}
 			// Signing back in as the same person isn't a new install: the vault already is their Brian.
 			if (!this.settings.installed && session.username !== this.settings.account) {
-				this.problem = cannotInstall(this.app, LIMITS.pagesPerBrian);
+				this.problem = cannotInstall(this.app, LIMITS.pagesPerBrian, session.username);
 				if (this.problem) return void new Notice(`Brian isn't syncing. ${this.problem}`, 15_000);
 			}
 			// Before anything starts: an engine started on brian/ would sync it as the user's own notes.

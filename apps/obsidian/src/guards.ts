@@ -1,5 +1,5 @@
 import { SUBBRIANS } from '@brian/shared/folders';
-import { FileSystemAdapter, type App } from 'obsidian';
+import { FileSystemAdapter, TFolder, type App } from 'obsidian';
 
 /** Obsidian internals the guards peek at. Not public API, so every access is defensive. */
 interface Internals {
@@ -36,9 +36,15 @@ export function otherSyncTool(app: App): string | null {
 	return null;
 }
 
-/** Why Brian can't be installed into this vault, or null. Only checked before the first sync. */
-export function cannotInstall(app: App, maxPages: number): string | null {
-	if (app.vault.getRoot().children.some((c) => c.name.toLowerCase() === SUBBRIANS)) {
+/**
+ * Why Brian can't be installed into this vault, or null. Only checked before the first sync.
+ * A subbrians/ folder holding `username`'s own folder is Brian's, from an earlier sync whose
+ * settings were lost: syncing it again is how it's recovered, not a clash.
+ */
+export function cannotInstall(app: App, maxPages: number, username: string): string | null {
+	const folder = app.vault.getRoot().children.find((c) => c.name.toLowerCase() === SUBBRIANS);
+	const ours = folder instanceof TFolder && folder.children.some((c) => c instanceof TFolder && c.name.toLowerCase() === username.toLowerCase());
+	if (folder && !ours) {
 		return `This vault already has a folder called "${SUBBRIANS}". Brian keeps everything it creates there, so rename or move that folder first.`;
 	}
 	const pages = app.vault.getMarkdownFiles().filter((file) => !file.path.split('/').some((s) => s.startsWith('.'))).length;
