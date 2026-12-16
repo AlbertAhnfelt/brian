@@ -14,7 +14,7 @@
 	const at = (...prefixes: string[]) => prefixes.some((p) => path === p || path.startsWith(`${p}/`)) || undefined;
 
 	const links = $derived([
-		{ href: '/start', label: 'Get started', current: at('/start') },
+		{ href: '/start', label: 'Get started', short: 'Start', current: at('/start') },
 		{ href: '/notes', label: 'My brian', current: at('/notes') },
 		{ href: '/subbrians', label: 'Subbrians', current: at('/subbrians', '/b'), badge: data.invites },
 		{ href: '/activity', label: 'Activity', current: at('/activity') },
@@ -41,7 +41,7 @@
 				<div class="chip bar">
 					{#each links as link (link.href)}
 						<a href={link.href} aria-current={link.current ? 'page' : undefined}
-							>{link.label}{#if link.badge}<span class="badge" title="{link.badge} invitation{link.badge === 1 ? '' : 's'}">{link.badge}</span
+							>{#if link.short}<span class="long">{link.label}</span><span class="short">{link.short}</span>{:else}{link.label}{/if}{#if link.badge}<span class="badge" title="{link.badge} invitation{link.badge === 1 ? '' : 's'}">{link.badge}</span
 								>{/if}</a
 						>
 					{/each}
@@ -53,7 +53,7 @@
 		{:else}
 			<nav class="public" aria-label="Brian">
 				<a class="chip" href={README}>How it works</a>
-				<a class="chip" href={GITHUB}>GitHub</a>
+				<a class="chip github" href={GITHUB}>GitHub</a>
 				{#if data.user}
 					<a class="chip solid" href="/notes">My brian</a>
 				{:else}
@@ -191,6 +191,10 @@
 		box-shadow: inset 0 0 0 2px var(--red);
 	}
 
+	.short {
+		display: none;
+	}
+
 	.badge {
 		display: inline-block;
 		min-width: 1.15rem;
@@ -256,8 +260,57 @@
 
 	@media (max-width: 560px) {
 		header {
+			gap: 12px;
 			padding-top: 20px;
 			padding-bottom: 20px;
+		}
+
+		/* Log out moves up beside the logo, so the five pages share the whole row and all show. */
+		nav.app form {
+			position: absolute;
+			top: 20px;
+			right: var(--gutter);
+			align-items: center;
+			height: 46px;
+		}
+
+		nav.app form .chip {
+			padding: 8px 14px;
+			font-size: 15px;
+		}
+
+		.bar {
+			gap: 0;
+			padding: 4px;
+		}
+
+		.bar a {
+			flex: 1 0 auto;
+			justify-content: center;
+			gap: 4px;
+			padding: 6px 4px;
+			font-size: 14px;
+			letter-spacing: -0.01em;
+		}
+
+		.badge {
+			min-width: 1rem;
+			padding: 0 0.25rem;
+			font-size: 0.68rem;
+			line-height: 1rem;
+		}
+
+		.long {
+			display: none;
+		}
+
+		.short {
+			display: inline;
+		}
+
+		/* The README link already says where the code is. */
+		nav.public .github {
+			display: none;
 		}
 
 		nav.public {

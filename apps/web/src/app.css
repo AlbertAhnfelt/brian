@@ -478,10 +478,26 @@ input[type='radio'] {
 	border: 0;
 }
 
+/* A page's plate settles in when the page opens. */
+@keyframes settle {
+	from {
+		opacity: 0;
+		transform: translateY(10px);
+	}
+}
+
+:is(.sheet, .perch, .reader) {
+	animation: settle 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	*,
 	*::before,
 	*::after {
 		transition: none !important;
+	}
+
+	:is(.sheet, .perch, .reader) {
+		animation: none;
 	}
 }
