@@ -25,7 +25,6 @@
 		</div>
 	</section>
 
-	<div class="ground" aria-hidden="true"></div>
 	<div class="stroll" aria-hidden="true">
 		<div class="pup"><div class="pose stride"></div><div class="pose still"></div></div>
 	</div>
@@ -108,20 +107,10 @@
 			inset 0 0 0 3.5px var(--red);
 	}
 
-	/* The ground the pup walks on. */
-	.ground {
-		position: absolute;
-		right: 0;
-		bottom: 64px;
-		left: 0;
-		height: 1px;
-		background: rgba(255, 255, 255, 0.12);
-	}
-
 	/* The glitch walk: two snap strides, a 3 px hop, a stop to stand at about a third of the way, a twitch every 2.7 s. */
 	.stroll {
 		position: absolute;
-		bottom: 57px;
+		bottom: 20px;
 		animation: stroll 22s linear infinite;
 	}
 
@@ -242,7 +231,7 @@
 
 	@media (max-width: 560px) {
 		section {
-			padding-bottom: 200px;
+			padding-bottom: 216px;
 		}
 
 		.actions a {
