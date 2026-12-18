@@ -23,7 +23,7 @@
 </script>
 
 <svelte:head>
-	<link rel="icon" href="/brand/app-icon.svg" type="image/svg+xml" />
+	<link rel="icon" href="/brand/mark-on-light.svg" type="image/svg+xml" />
 	<link rel="preload" href="/fonts/newsreader/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
 	<meta name="theme-color" content="#15171C" />
 	<title>Brian</title>
