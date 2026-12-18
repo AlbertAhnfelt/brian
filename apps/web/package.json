@@ -5,7 +5,7 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite dev",
-		"clean": "rm -rf .svelte-kit/cloudflare .svelte-kit/output",
+		"clean": "node -e \"for (const d of ['.svelte-kit/cloudflare', '.svelte-kit/output']) require('fs').rmSync(d, { recursive: true, force: true })\"",
 		"build": "pnpm clean && wrangler types --check && vite build",
 		"deploy:dev": "pnpm build && wrangler deploy --env dev",
 		"deploy:prod": "pnpm build && wrangler deploy --env prod",
