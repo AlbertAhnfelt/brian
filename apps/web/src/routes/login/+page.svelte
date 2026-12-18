@@ -5,41 +5,85 @@
 </script>
 
 <svelte:head>
-	<title>Log in · Brian</title>
+	<title>Sign in · Brian</title>
 </svelte:head>
 
-<div class="card">
-	<h1>Log in</h1>
-	<p>Sign in to set up your Brian.</p>
+<div class="perch">
+	<img class="pup" src="/brand/pup-sit.svg" alt="" width="220" height="157" />
+	<div class="plate">
+		<p class="eyebrow">Welcome</p>
+		<h1>Sign in</h1>
+		<p class="lede">One memory for every agent. Sign in to set up your Brian.</p>
 
-	{#each data.providers as provider (provider.id)}
-		<a
-			href="/login/{provider.id}?next={encodeURIComponent(data.next)}"
-			class="button"
-			data-sveltekit-reload
-		>
-			Continue with {provider.label}
-		</a>
-	{:else}
-		<p>No login methods are configured.</p>
-	{/each}
+		<div class="providers">
+			{#each data.providers as provider (provider.id)}
+				<a href="/login/{provider.id}?next={encodeURIComponent(data.next)}" class="button" data-sveltekit-reload>
+					Continue with {provider.label}
+					<span aria-hidden="true">→</span>
+				</a>
+			{:else}
+				<p class="none">No sign-in methods are configured.</p>
+			{/each}
+		</div>
+
+		<p class="fine">
+			By continuing you agree to the <a href="/terms">terms</a> and the <a href="/privacy">privacy policy</a>.
+		</p>
+	</div>
 </div>
 
 <style>
-	.card {
-		display: flex;
-		flex-direction: column;
-		gap: 0.6rem;
-		max-width: 22rem;
-		margin: 4rem auto 0;
-		padding: 2rem;
-		border: 1px solid var(--line);
-		border-radius: 1rem;
-		background: var(--surface);
+	/* The pup sits on the plate's top edge. */
+	.perch {
+		position: relative;
+		width: 100%;
+		max-width: 27rem;
+		margin: clamp(48px, 9vh, 96px) auto 0;
 	}
 
-	p {
-		margin: 0 0 0.75rem;
+	.pup {
+		position: absolute;
+		right: 6px;
+		bottom: calc(100% - 9px);
+		width: 220px;
+		height: auto;
+		pointer-events: none;
+	}
+
+	.plate {
+		padding: clamp(32px, 5vw, 48px);
+	}
+
+	.lede {
+		margin: 0.85rem 0 1.75rem;
 		color: var(--muted);
+	}
+
+	.providers {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.providers .button {
+		justify-content: space-between;
+		padding: 0.95rem 1.25rem;
+		font-size: 1.02rem;
+		clip-path: var(--cut-m);
+	}
+
+	.none {
+		margin: 0;
+		color: var(--muted);
+	}
+
+	.fine {
+		margin: 1.5rem 0 0;
+		color: var(--muted);
+		font-size: 0.85rem;
+	}
+
+	.fine a {
+		color: var(--ink);
 	}
 </style>

@@ -36,12 +36,12 @@
 						<button class="button">Sync to this subbrian</button>
 					</form>
 				{:else}
-					<a class="button" href="/login?next={encodeURIComponent(`/b/${brian.id}`)}">Log in to sync</a>
+					<a class="button" href="/login?next={encodeURIComponent(`/b/${brian.id}`)}">Sign in to sync</a>
 				{/if}
 			</div>
 		{:else if brian}
 			<p class="member">
-				You're {brian.role === 'owner' ? 'the owner' : `a ${brian.role}`} of this {brian.visibility} subbrian. <a href="/b/{brian.id}">Members and settings</a>
+				You're {brian.role === 'owner' ? 'the owner' : brian.role === 'editor' ? 'an editor' : 'a viewer'} of this {brian.visibility} subbrian. <a href="/b/{brian.id}">Members and settings</a>
 			</p>
 		{/if}
 	{/snippet}
@@ -55,16 +55,16 @@
 		justify-content: space-between;
 		gap: 0.75rem 1.5rem;
 		margin-bottom: 1.75rem;
-		padding: 0.9rem 1.1rem;
-		border: 1px solid var(--line);
-		border-left: 3px solid var(--tag);
-		border-radius: 0.6rem;
-		background: var(--surface);
+		padding: 0.9rem 1.1rem 0.9rem 1.3rem;
+		background: var(--facet-1);
+		box-shadow: inset 3px 0 0 var(--ink);
+		clip-path: var(--cut-m);
 	}
 
 	.banner p {
 		flex: 1 1 18rem;
 		margin: 0;
+		color: var(--muted);
 		font-size: 0.95rem;
 	}
 

@@ -23,15 +23,16 @@
 		justify-content: space-between;
 		gap: 1rem;
 		margin: 0.75rem 0;
-		padding: 0.45rem 0.45rem 0.45rem 0.9rem;
-		border: 1px solid var(--line);
-		border-radius: 0.75rem;
-		background: var(--bg);
+		padding: 0.4rem 0.4rem 0.4rem 0.9rem;
+		background: var(--white);
+		box-shadow: inset 0 0 0 1px var(--facet-2);
+		color: var(--ink);
+		clip-path: var(--cut-s);
 	}
 
 	code {
 		overflow-x: auto;
-		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+		font-family: var(--mono);
 		font-size: 0.8rem;
 		white-space: nowrap;
 	}
@@ -50,9 +51,17 @@
 		white-space: normal;
 	}
 
+	/* An ink button on the white strip, so it reads as the thing to press. */
 	.button {
 		flex-shrink: 0;
-		padding: 0.3rem 0.8rem;
+		min-width: 4.6rem;
+		padding: 0.36rem 0.8rem;
+		background: var(--ink);
+		color: var(--white);
 		font-size: 0.8rem;
+	}
+
+	.button:hover {
+		background: var(--ink);
 	}
 </style>

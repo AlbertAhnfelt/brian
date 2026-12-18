@@ -75,8 +75,7 @@
 		display: flex;
 		align-items: center;
 		gap: 0.35rem;
-		padding: 0.18rem 0.4rem;
-		border-radius: 0.35rem;
+		padding: 0.22rem 0.45rem;
 		color: var(--muted);
 		font-size: 0.92rem;
 		line-height: 1.35;
@@ -86,7 +85,7 @@
 
 	a:hover,
 	.row:hover {
-		background: var(--surface);
+		background: var(--facet-1);
 		color: var(--ink);
 	}
 
@@ -96,7 +95,7 @@
 	}
 
 	.row .folder {
-		padding: 0.18rem 0.4rem 0.18rem 0.1rem;
+		padding: 0.22rem 0.45rem 0.22rem 0.1rem;
 		flex: 1;
 	}
 
@@ -115,9 +114,9 @@
 
 	a[aria-current='page'],
 	.row[aria-current='page'] {
-		background: var(--surface);
+		background: var(--facet-1);
 		color: var(--ink);
-		box-shadow: inset 2px 0 0 var(--tag);
+		box-shadow: inset 2px 0 0 var(--red);
 	}
 
 	.folder {

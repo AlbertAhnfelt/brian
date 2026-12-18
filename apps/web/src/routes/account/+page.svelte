@@ -13,9 +13,10 @@
 	<title>Account · Brian</title>
 </svelte:head>
 
-<article>
+<article class="plate sheet">
+	<p class="eyebrow">Settings</p>
 	<h1>Account</h1>
-	<p>Signed in as {data.user?.email}.</p>
+	<p class="lede">Signed in as <span class="ink">{data.user?.email}</span>.</p>
 
 	<h2>Username</h2>
 	{#if data.user?.username}
@@ -26,14 +27,17 @@
 
 	<h2>Friends</h2>
 	<p>Find someone by their exact username or email address. Friends are easy to add to your subbrians.</p>
-	<form method="get" class="search" data-sveltekit-keepfocus data-sveltekit-noscroll>
-		<input name="q" value={data.query} placeholder="username or email" autocapitalize="none" spellcheck="false" />
+	<form method="get" class="inline" data-sveltekit-keepfocus data-sveltekit-noscroll>
+		<input name="q" value={data.query} placeholder="username or email" aria-label="Username or email" autocapitalize="none" spellcheck="false" />
 		<button class="button ghost">Search</button>
 	</form>
 	{#if data.query}
 		{#if data.found}
-			<div class="row person">
-				<span class="ink">{data.found.username}</span>
+			<div class="found">
+				<span class="who">
+					<span class="avatar" aria-hidden="true">{data.found.username.slice(0, 1)}</span>
+					<span class="ink">{data.found.username}</span>
+				</span>
 				{#if data.found.you}
 					<span class="muted">That's you.</span>
 				{:else if data.found.friend}
@@ -46,15 +50,18 @@
 				{/if}
 			</div>
 		{:else}
-			<p class="muted person">No users.</p>
+			<p class="found muted">No users.</p>
 		{/if}
 	{/if}
 	{#if form?.friendMessage}<p class="error">{form.friendMessage}</p>{/if}
 	{#if data.friends.length}
-		<ul>
+		<ul class="friends">
 			{#each data.friends as friend (friend)}
 				<li class="row">
-					<span class="ink">{friend}</span>
+					<span class="who">
+						<span class="avatar" aria-hidden="true">{friend.slice(0, 1)}</span>
+						<span class="ink">{friend}</span>
+					</span>
 					<form method="post" action="?/removeFriend" use:enhance>
 						<input type="hidden" name="username" value={friend} />
 						<button class="button ghost small">remove</button>
@@ -63,13 +70,13 @@
 			{/each}
 		</ul>
 	{:else}
-		<p class="muted">No friends added yet.</p>
+		<p>No friends added yet.</p>
 	{/if}
 
 	<h2>Logins</h2>
 	<ul>
 		{#each data.logins as login (login.provider)}
-			<li>{providerNames[login.provider] ?? login.provider} <span class="muted">· {login.email}</span></li>
+			<li class="row"><span class="ink">{providerNames[login.provider] ?? login.provider} <span class="muted">· {login.email}</span></span></li>
 		{/each}
 	</ul>
 	{#if data.addable.length}
@@ -87,7 +94,7 @@
 		<ul>
 			{#each data.connections as connection (connection.grantId)}
 				<li class="row">
-					<span>{connection.clientName} <span class="muted">· since {date(connection.createdAt)}</span></span>
+					<span class="ink">{connection.clientName} <span class="muted">· since {date(connection.createdAt)}</span></span>
 					<form method="post" action="?/disconnect" use:enhance>
 						<input type="hidden" name="grantId" value={connection.grantId} />
 						<button class="button ghost small">disconnect</button>
@@ -96,7 +103,7 @@
 			{/each}
 		</ul>
 	{:else}
-		<p class="muted">No apps yet. <a href="/start#agents">Connect one.</a></p>
+		<p>No apps yet. <a href="/start#agents">Connect one.</a></p>
 	{/if}
 
 	<h2>What agents can do</h2>
@@ -105,7 +112,7 @@
 		<a href="/subbrians">Subbrians</a>: create subbrians, invite people, change or remove members, and delete subbrians (to the trash, for 30 days).
 	</p>
 	<form method="post" action="?/agents" use:enhance class="switch">
-		<label class="choice">
+		<label class="toggle">
 			<input type="checkbox" name="allowed" checked={data.agentsManageBrians} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
 			Let agents create, share and delete subbrians
 		</label>
@@ -118,144 +125,127 @@
 	{/if}
 
 	<h2>Your data</h2>
-	<p><a href="/account/export" class="button ghost" data-sveltekit-reload>Export as zip</a></p>
+	<div class="data">
+		<p>Your pages as markdown files, in one zip.</p>
+		<a href="/account/export" class="button ghost" data-sveltekit-reload>Export as zip</a>
+	</div>
 
 	<h2>Sessions</h2>
-	<form method="post" action="?/signOutEverywhere">
-		<button class="button ghost">Sign out everywhere</button>
-	</form>
+	<div class="data">
+		<p>Signs you out of the website on every device.</p>
+		<form method="post" action="?/signOutEverywhere">
+			<button class="button ghost">Sign out everywhere</button>
+		</form>
+	</div>
 
-	<h2>Delete account</h2>
-	<p class="muted">
-		This erases your Brian and disconnects every app. It can't be undone, so export first if you want a copy.
-	</p>
-	<form method="post" action="?/delete" class="delete">
-		<label>
-			Type <strong>{data.user?.email}</strong> to confirm
-			<input name="confirm" autocomplete="off" />
-		</label>
-		<button class="button danger">Delete my account</button>
-	</form>
+	<section class="danger-zone" aria-labelledby="delete">
+		<h2 id="delete">Delete account</h2>
+		<p>This erases your Brian and disconnects every app. It can't be undone, so export first if you want a copy.</p>
+		<form method="post" action="?/delete" class="confirm">
+			<label class="field">
+				<span>Type <strong class="ink">{data.user?.email}</strong> to confirm</span>
+				<input name="confirm" autocomplete="off" />
+			</label>
+			<button class="button danger">Delete my account</button>
+		</form>
+	</section>
 	{#if form?.message}<p class="error">{form.message}</p>{/if}
 </article>
 
 <style>
-	article {
-		max-width: 36rem;
-		padding-top: 3rem;
-	}
-
-	h2 {
-		margin: 2.25rem 0 0.75rem;
-		font-size: 1.3rem;
-		font-weight: 500;
-	}
-
-	ul {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-	}
-
-	li {
-		padding: 0.4rem 0;
-	}
-
-	.row {
+	.who {
 		display: flex;
 		align-items: center;
+		gap: 0.7rem;
+		min-width: 0;
+	}
+
+	/* The person a search found, on a grey card under the search. */
+	.found {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
 		justify-content: space-between;
-		gap: 1rem;
+		gap: 0.5rem 1rem;
+		margin: 10px 0 0;
+		padding: 0.6rem 0.8rem;
+		background: var(--facet-1);
+		clip-path: var(--cut-s);
 	}
 
-	.muted,
-	p {
-		color: var(--muted);
+	p.found {
+		padding: 0.8rem 1rem;
 	}
 
-	.ink {
-		color: var(--ink);
-		font-weight: 500;
-	}
-
-	.small {
-		padding: 0.3rem 0.8rem;
-		font-size: 0.85rem;
+	.friends {
+		margin-top: 1.25rem;
 	}
 
 	.add {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem;
+		gap: 6px;
+		margin-top: 1rem;
 	}
 
-	.search {
+	/* A setting described on the left, its button on the right. */
+	.data {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: stretch;
-		gap: 0.5rem;
-	}
-
-	/* Fields beside a pill button: the same height and shape. */
-	.search input {
-		padding: 0.65rem 1.1rem;
-		border-radius: 999px;
-		font-size: 0.95rem;
-	}
-
-	.person {
-		margin: 0.75rem 0;
-		padding: 0.6rem 0.9rem;
-		border: 1px solid var(--line);
-		border-radius: 0.5rem;
-		background: var(--surface);
-	}
-
-	.delete {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 0.75rem;
-	}
-
-	label {
-		display: flex;
-		flex-direction: column;
-		gap: 0.4rem;
-		color: var(--muted);
-	}
-
-	input {
-		width: 20rem;
-		max-width: 100%;
-		padding: 0.5rem 0.75rem;
-		border: 1px solid var(--line);
-		border-radius: 0.5rem;
-		background: var(--surface);
-		font: inherit;
-	}
-
-	.choice {
-		flex-direction: row;
 		align-items: center;
-		gap: 0.6rem;
+		justify-content: space-between;
+		gap: 0.75rem 1.5rem;
+	}
+
+	.data p {
+		flex: 1 1 16rem;
+		margin: 0;
+	}
+
+	/* The checkbox drawn as a switch: grey off, ink on, a square knob. */
+	.toggle {
+		display: flex;
+		align-items: center;
+		gap: 0.8rem;
 		color: var(--ink);
+		cursor: pointer;
 	}
 
-	.choice input {
-		width: 1.1rem;
-		height: 1.1rem;
-		padding: 0;
-		accent-color: var(--ink);
+	.toggle input {
+		position: relative;
+		flex: none;
+		width: 44px;
+		height: 24px;
+		margin: 0;
+		background: var(--facet-3);
+		cursor: pointer;
+		-webkit-appearance: none;
+		appearance: none;
+		clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+		transition: background 0.15s;
 	}
 
-	.danger {
-		border-color: var(--collar);
-		background: var(--collar);
-		color: #fff;
+	.toggle input::after {
+		content: '';
+		position: absolute;
+		top: 4px;
+		left: 4px;
+		width: 16px;
+		height: 16px;
+		background: var(--white);
+		transition: transform 0.15s;
 	}
 
-	.error {
-		color: var(--collar);
+	.toggle input:checked {
+		background: var(--ink);
+	}
+
+	.toggle input:checked::after {
+		transform: translateX(20px);
+	}
+
+	.toggle input:focus-visible {
+		outline: none;
+		box-shadow: inset 0 0 0 2px var(--red);
 	}
 </style>

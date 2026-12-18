@@ -2,18 +2,31 @@
 	<title>About · Brian</title>
 </svelte:head>
 
-<article>
-	<h1>About</h1>
-	<p>Brian is your personal brain. More soon.</p>
+<article class="plate sheet">
+	<p class="eyebrow">About</p>
+	<h1>One memory for every agent.</h1>
+	<p class="lede">
+		Brian is your personal brain: one set of notes that you and all your AI agents share. You write in Obsidian, your agents read and
+		write through Brian, and everything stays in sync.
+	</p>
+	<p>More soon.</p>
+	<p class="links">
+		<a class="button" href="/start">Get started <span aria-hidden="true">→</span></a>
+		<a class="button ghost" href="https://github.com/AlbertAhnfelt/brian#readme">How it works</a>
+	</p>
 </article>
 
 <style>
-	article {
-		max-width: 36rem;
-		padding-top: 3rem;
+	h1 {
+		max-width: 14ch;
+		font-size: clamp(2.4rem, 5vw, 3.4rem);
+		font-variation-settings: 'opsz' 72;
 	}
 
-	p {
-		color: var(--muted);
+	.links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-top: 2rem;
 	}
 </style>
