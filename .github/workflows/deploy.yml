@@ -1,0 +1,65 @@
+name: Deploy
+
+# Pull requests and main go to dev.mybrian.dev by themselves.
+# Prod goes out when the "production" branch is moved to a commit that is already on main.
+on:
+  pull_request:
+  push:
+    branches: [main, production]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TARGET: ${{ github.ref == 'refs/heads/production' && 'prod' || 'dev' }}
+
+jobs:
+  deploy:
+    # Forks never get the token.
+    if: github.event.pull_request.head.repo.fork != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: deploy-${{ github.ref == 'refs/heads/production' && 'prod' || 'dev' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Prod only takes commits that are on main
+        if: env.TARGET == 'prod'
+        run: git merge-base --is-ancestor HEAD origin/main
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: cp apps/web/.dev.vars.example apps/web/.dev.vars
+      - run: pnpm check
+      - run: pnpm test
+      - run: pnpm --filter @brian/web build
+
+      # Uploading a version and then deploying it leaves routes, cron triggers and databases alone,
+      # so the token only needs the Editor role on the four Workers. D1 migrations are run by hand.
+      - name: Deploy the server, then the website
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
+        run: |
+          for app in server web; do
+            export WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/$app.ndjson"
+            pnpm --filter "@brian/$app" exec wrangler versions upload --env "$TARGET"
+            version=$(jq -r 'select(.type == "version-upload").version_id' "$WRANGLER_OUTPUT_FILE_PATH")
+            pnpm --filter "@brian/$app" exec wrangler versions deploy "$version@100%" --env "$TARGET" --yes
+          done
+
+      - name: Check that the site answers
+        run: |
+          host=mybrian.dev
+          if [ "$TARGET" = dev ]; then host=dev.mybrian.dev; fi
+          for path in /about /.well-known/oauth-authorization-server; do
+            curl -fsS --retry 3 --retry-all-errors -o /dev/null "https://$host$path"
+          done
