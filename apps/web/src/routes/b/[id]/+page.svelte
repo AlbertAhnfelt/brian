@@ -15,14 +15,19 @@
 	<p class="eyebrow">Subbrian</p>
 	<div class="title">
 		<h1>{view.brian.name}</h1>
-		<a class="button ghost" href="/b/{view.brian.id}/read">Read it <span aria-hidden="true">→</span></a>
+		<div class="actions">
+			{#if view.member}<a class="button ghost" href="/account/activity?brian={view.brian.id}">Activity</a>{/if}
+			<a class="button ghost" href="/b/{view.brian.id}/read">Read it <span aria-hidden="true">→</span></a>
+		</div>
 	</div>
 
 	{#if !view.member}
-		<p class="lede">A public subbrian. Sync to it to get it in your Brian as a read-only folder in <code>subbrians/</code>.</p>
 		<form method="post" action="?/join" use:enhance class="join">
 			<button class="button">Sync to this subbrian</button>
 		</form>
+		<p class="small-print">
+			A public subbrian. Syncing adds it to your Brian as a read-only folder in <code>subbrians/</code>, kept up to date.
+		</p>
 	{:else}
 		<dl class="facts">
 			<div>
@@ -38,10 +43,6 @@
 				<dd>{view.brian.visibility}</dd>
 			</div>
 		</dl>
-		<p class="small-print">
-			{view.brian.visibility === 'public' ? 'Anyone with this page’s link can sync to it as a viewer.' : 'Invite only.'}
-			<a href="/account/activity?brian={view.brian.id}">See its activity</a>.
-		</p>
 
 		<h2>Members <span class="count">{view.members.length}</span></h2>
 		<ul>
@@ -136,15 +137,15 @@
 			</p>
 
 			<h2>Visibility</h2>
-			<form method="post" action="?/visibility" use:enhance class="visibility">
-				<p>
-					{view.brian.visibility === 'public'
-						? 'Public: anyone with this page’s link can sync to it, as a viewer.'
-						: 'Private: only the people you invite can see it.'}
-				</p>
+			<form method="post" action="?/visibility" use:enhance>
 				<input type="hidden" name="visibility" value={view.brian.visibility === 'public' ? 'private' : 'public'} />
 				<button class="button ghost">Make {view.brian.visibility === 'public' ? 'private' : 'public'}</button>
 			</form>
+			<p class="small-print">
+				{view.brian.visibility === 'public'
+					? 'It’s public now: anyone with this page’s link can sync to it, as a viewer.'
+					: 'It’s private now: only the people you invite can see it.'}
+			</p>
 
 			<section class="danger-zone" aria-labelledby="delete">
 				<h2 id="delete">Delete</h2>
@@ -161,6 +162,10 @@
 				</form>
 			</section>
 		{:else}
+			<p class="small-print">
+				{view.brian.visibility === 'public' ? 'Anyone with this page’s link can sync to it, as a viewer.' : 'Only people the owner invites can see it.'}
+			</p>
+
 			<h2>Leave</h2>
 			<form method="post" action="?/leave">
 				<button class="button ghost">Leave this subbrian</button>
@@ -246,19 +251,6 @@
 	select {
 		flex: none;
 		padding-right: 2rem;
-	}
-
-	.visibility {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem 1.5rem;
-	}
-
-	.visibility p {
-		flex: 1 1 18rem;
-		margin: 0;
 	}
 
 	@media (max-width: 560px) {

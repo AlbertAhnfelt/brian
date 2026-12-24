@@ -13,8 +13,10 @@
 	<title>Account · Brian</title>
 </svelte:head>
 
-<h1>Account</h1>
-<p class="lede">Signed in as <span class="ink">{data.user?.email}</span>.</p>
+<div class="title">
+	<h1>Account</h1>
+	<p>Signed in as <span class="ink">{data.user?.email}</span></p>
+</div>
 
 <h2>Username</h2>
 {#if data.user?.username}
@@ -24,7 +26,6 @@
 {/if}
 
 <h2>Friends</h2>
-<p>Find someone by their exact username or email address. Friends are easy to add to your subbrians.</p>
 <form method="get" class="inline" data-sveltekit-keepfocus data-sveltekit-noscroll>
 	<input name="q" value={data.query} placeholder="username or email" aria-label="Username or email" autocapitalize="none" spellcheck="false" />
 	<button class="button ghost">Search</button>
@@ -70,6 +71,9 @@
 {:else}
 	<p>No friends added yet.</p>
 {/if}
+<p class="small-print">
+	Search for an exact username or email address. Friends are easy to add to your subbrians: Brian suggests them when you invite someone.
+</p>
 
 <h2>Logins</h2>
 <ul>
@@ -105,10 +109,6 @@
 {/if}
 
 <h2>What agents can do</h2>
-<p>
-	Connected apps can always read and write your pages. With this on, they can also do what you can on
-	<a href="/subbrians">Subbrians</a>: create subbrians, invite people, change or remove members, and delete subbrians (to the trash, for 30 days).
-</p>
 <form method="post" action="?/agents" use:enhance class="switch">
 	<label class="toggle">
 		<input type="checkbox" name="allowed" checked={data.agentsManageBrians} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
@@ -116,6 +116,10 @@
 	</label>
 	<noscript><button class="button ghost small">Save</button></noscript>
 </form>
+<p class="small-print">
+	Connected apps can always read and write your pages. With this on, they can also do what you can on
+	<a href="/subbrians">Subbrians</a>: create subbrians, invite people, change or remove members, and delete subbrians (to the trash, for 30 days).
+</p>
 
 {#if data.admin}
 	<h2>Analytics</h2>
@@ -123,18 +127,14 @@
 {/if}
 
 <h2>Your data</h2>
-<div class="data">
-	<p>Your pages as markdown files, in one zip.</p>
-	<a href="/account/export" class="button ghost" data-sveltekit-reload>Export as zip</a>
-</div>
+<a href="/account/export" class="button ghost" data-sveltekit-reload>Export as zip</a>
+<p class="small-print">All your pages, as markdown files.</p>
 
 <h2>Sessions</h2>
-<div class="data">
-	<p>Signs you out of the website on every device.</p>
-	<form method="post" action="?/signOutEverywhere">
-		<button class="button ghost">Sign out everywhere</button>
-	</form>
-</div>
+<form method="post" action="?/signOutEverywhere">
+	<button class="button ghost">Sign out everywhere</button>
+</form>
+<p class="small-print">Signs you out of the website on every device.</p>
 
 <section class="danger-zone" aria-labelledby="delete">
 	<h2 id="delete">Delete account</h2>
@@ -150,6 +150,21 @@
 {#if form?.message}<p class="error">{form.message}</p>{/if}
 
 <style>
+	/* Who's signed in stands beside the title, or under it when there's no room. */
+	.title {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.3rem 1.5rem;
+	}
+
+	.title p {
+		margin: 0;
+		font-size: 0.95rem;
+		overflow-wrap: anywhere;
+	}
+
 	.who {
 		display: flex;
 		align-items: center;
@@ -183,20 +198,6 @@
 		flex-wrap: wrap;
 		gap: 6px;
 		margin-top: 1rem;
-	}
-
-	/* A setting described on the left, its button on the right. */
-	.data {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem 1.5rem;
-	}
-
-	.data p {
-		flex: 1 1 16rem;
-		margin: 0;
 	}
 
 	/* The checkbox drawn as a switch: grey off, ink on, a square knob. */
