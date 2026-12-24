@@ -362,7 +362,7 @@
 
 		<h3>See what your agents did</h3>
 		<p>
-			<a href="/activity">Activity</a> lists every change, by you, your friends and each of your agents, and lets you undo it. You can
+			<a href="/account/activity">Activity</a> lists every change, by you, your friends and each of your agents, and lets you undo it. You can
 			also read your whole Brian on the website, under <a href="/notes">my brian</a>.
 		</p>
 	</section>

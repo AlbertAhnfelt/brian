@@ -14,10 +14,6 @@
 <article class="plate sheet">
 	<p class="eyebrow">Shared folders</p>
 	<h1>Subbrians</h1>
-	<p class="lede">
-		Your own notes are your Brian, <strong class="ink">{data.user?.username}</strong>, and only you can see them. Subbrians
-		are folders in <code>subbrians/</code> that you share with other people: everyone's vault and agents get the same pages.
-	</p>
 
 	{#if data.invites.length}
 		<section class="invites" aria-labelledby="invites">
@@ -51,9 +47,9 @@
 	{/if}
 	{#if form?.joined}<p class="notice">Joined. It's in your Brian at <code>subbrians/{form.joined}/</code>.</p>{/if}
 
-	<h2>Shared with you</h2>
+	<h2 class="sr-only">Your subbrians</h2>
 	{#if data.brians.length}
-		<ul>
+		<ul class="brians">
 			{#each data.brians as brian (brian.id)}
 				<li class="row brian">
 					<a href="/b/{brian.id}">
@@ -68,7 +64,7 @@
 			{/each}
 		</ul>
 	{:else}
-		<p>None yet. Create one, or ask a friend to invite you to theirs.</p>
+		<p>None yet. Create one below, or ask a friend to invite you to theirs.</p>
 	{/if}
 
 	{#if form?.restored}<p class="notice">Restored, with its members. It's back at <code>subbrians/{form.restored}/</code>.</p>{/if}
@@ -109,24 +105,29 @@
 	</form>
 	<p class="small-print">{data.rules}</p>
 	{#if form?.message}<p class="error">{form.message}</p>{/if}
+
+	<p class="small-print about">
+		Subbrians are folders in <code>subbrians/</code> that you share with other people: everyone's vault and agents get the same pages.
+		Your own notes are your Brian, <strong class="ink">{data.user?.username}</strong>, and only you can see them.
+	</p>
 </article>
 
 <style>
 	/* Invitations wait on an ink panel, the one dark thing on the plate. */
 	.invites {
-		margin: 2.25rem 0 0;
-		padding: 1.4rem clamp(1.1rem, 3vw, 1.75rem) 0.6rem;
+		margin: 1.5rem 0 0;
+		padding: 1rem clamp(1.1rem, 3vw, 1.75rem) 0.3rem;
 		background: var(--ink);
 		color: var(--white);
 		clip-path: var(--cut-m);
 	}
 
 	.invites h2 {
-		margin: 0 0 0.6rem;
+		margin: 0 0 0.5rem;
 		font-size: 1.25rem;
 	}
 
-	.invites .row {
+	.invites li.row {
 		border-color: rgb(255 255 255 / 0.12);
 	}
 
@@ -166,6 +167,10 @@
 
 	.invites .error {
 		color: #ff8a80;
+	}
+
+	.brians {
+		margin-top: 1.5rem;
 	}
 
 	/* Each subbrian is a row you can open: its name and folder, your role and who can see it. */

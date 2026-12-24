@@ -30,7 +30,7 @@
 	{#snippet banner()}
 		{#if brian && brian.role === null}
 			<div class="banner">
-				<p>A public subbrian. Sync to it to get it in your Brian as a read-only folder in <code>subbrians/</code>, kept up to date.</p>
+				<p>A public subbrian</p>
 				{#if data.signedIn}
 					<form method="post" action="/b/{brian.id}?/join">
 						<button class="button">Sync to this subbrian</button>
@@ -43,6 +43,11 @@
 			<p class="member">
 				You're {brian.role === 'owner' ? 'the owner' : brian.role === 'editor' ? 'an editor' : 'a viewer'} of this {brian.visibility} subbrian. <a href="/b/{brian.id}">Members and settings</a>
 			</p>
+		{/if}
+	{/snippet}
+	{#snippet about()}
+		{#if brian && brian.role === null}
+			<p class="about">Syncing to this subbrian adds it to your Brian as a read-only folder in <code>subbrians/</code>, kept up to date.</p>
 		{/if}
 	{/snippet}
 </Reader>
@@ -62,10 +67,17 @@
 	}
 
 	.banner p {
-		flex: 1 1 18rem;
 		margin: 0;
 		color: var(--muted);
 		font-size: 0.95rem;
+	}
+
+	.about {
+		max-width: 42rem;
+		margin: 2rem 0 0;
+		color: var(--muted);
+		font-size: 0.85rem;
+		line-height: 1.55;
 	}
 
 	.member {

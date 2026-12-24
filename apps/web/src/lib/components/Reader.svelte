@@ -22,9 +22,11 @@
 		hits: ReaderHit[] | null;
 		/** Shown above the page: joining a public brian, say. */
 		banner?: Snippet;
+		/** Shown under the page, in small print: what joining means, say. */
+		about?: Snippet;
 	}
 
-	let { base, rootName, tree, folder, page, q, hits, banner }: Props = $props();
+	let { base, rootName, tree, folder, page, q, hits, banner, about }: Props = $props();
 
 	/** On a phone the tree folds away; it opens with this. */
 	let showTree = $state(false);
@@ -131,6 +133,8 @@
 				</div>
 			{/if}
 		{/if}
+
+		{@render about?.()}
 	</section>
 </div>
 

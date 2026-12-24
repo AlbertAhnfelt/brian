@@ -357,6 +357,20 @@ input[type='radio'] {
 	line-height: 1.55;
 }
 
+/* What a page is about, for whoever wants to know: last on the plate, after the content. */
+.sheet .about {
+	margin-top: 2.75rem;
+	padding-top: 1rem;
+	border-top: 1px solid var(--facet-2);
+}
+
+/* A list already ends in a hairline. */
+.sheet ul + .about {
+	margin-top: 1.25rem;
+	padding-top: 0;
+	border-top: 0;
+}
+
 /* Something just happened: a quiet strip with an ink bar. */
 .sheet .notice {
 	padding: 0.7rem 1rem;

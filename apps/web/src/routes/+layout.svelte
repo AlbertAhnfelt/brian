@@ -17,7 +17,6 @@
 		{ href: '/start', label: 'Get started', short: 'Start', current: at('/start') },
 		{ href: '/notes', label: 'My brian', current: at('/notes') },
 		{ href: '/subbrians', label: 'Subbrians', current: at('/subbrians', '/b'), badge: data.invites },
-		{ href: '/activity', label: 'Activity', current: at('/activity') },
 		{ href: '/account', label: 'Account', current: at('/account') }
 	]);
 </script>
@@ -265,7 +264,7 @@
 			padding-bottom: 20px;
 		}
 
-		/* Log out moves up beside the logo, so the five pages share the whole row and all show. */
+		/* Log out moves up beside the logo, so the four pages share the whole row and all show. */
 		nav.app form {
 			position: absolute;
 			top: 20px;
