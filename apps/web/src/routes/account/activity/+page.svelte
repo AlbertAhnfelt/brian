@@ -82,10 +82,6 @@
 </svelte:head>
 
 <h1>Activity</h1>
-<p class="lede">
-	Who changed what in your Brian and in the subbrians you're in: you, your friends, and the agents you all use. You can undo deletes,
-	moves, new pages and changes to subbrians. Edits can't be undone: Brian doesn't keep a page's earlier text.
-</p>
 
 <form method="get" class="filters">
 	<label class="field">
@@ -143,6 +139,11 @@
 	<p class="older"><a class="button ghost small" href={older}>Older <span aria-hidden="true">→</span></a></p>
 {/if}
 
+<p class="small-print about">
+	Changes to your Brian and the subbrians you're in, by you, your friends and the agents you all use. You can undo deletes, moves, new
+	pages and changes to subbrians. You can't undo edits: Brian doesn't keep a page's earlier text.
+</p>
+
 <style>
 	/* The filters sit together on one grey bar. */
 	.filters {
@@ -150,14 +151,14 @@
 		flex-wrap: wrap;
 		align-items: flex-end;
 		gap: 10px;
-		margin-top: 1.75rem;
+		margin-top: 1.5rem;
 		padding: 0.9rem 1rem;
 		background: var(--facet-1);
 		clip-path: var(--cut-m);
 	}
 
 	.filters .field {
-		flex: 1 1 9rem;
+		flex: 1 1 8.5rem;
 		font-size: 0.8rem;
 	}
 
