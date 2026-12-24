@@ -25,8 +25,9 @@ export interface Profile {
  * always gets a new user: matching emails are never joined automatically, because whoever
  * later controls an old address (a reassigned mailbox, a lapsed domain) could take over the
  * account. Linking happens only from a signed-in session, with linkLogin().
+ * `signedUp` is there when this created the account: `invited` if an invitation was waiting for the email.
  */
-export async function signIn(db: D1Database, profile: Profile): Promise<User> {
+export async function signIn(db: D1Database, profile: Profile): Promise<User & { signedUp?: { invited: boolean } }> {
 	const known = await db
 		.prepare(
 			`SELECT users.id, users.email, users.name, users.username, users.analytics_id AS analyticsId FROM accounts
@@ -39,13 +40,14 @@ export async function signIn(db: D1Database, profile: Profile): Promise<User> {
 
 	const email = profile.email.toLowerCase();
 	const user: User = { id: crypto.randomUUID(), email, name: profile.name, username: null, analyticsId: newAnalyticsId() };
-	await db.batch([
+	const [, , invited] = await db.batch([
 		db.prepare('INSERT INTO users (id, email, name, analytics_id) VALUES (?, ?, ?, ?)').bind(user.id, user.email, user.name, user.analyticsId),
 		db
 			.prepare('INSERT INTO accounts (provider, provider_user_id, user_id, email) VALUES (?, ?, ?, ?)')
-			.bind(profile.provider, profile.providerUserId, user.id, email)
+			.bind(profile.provider, profile.providerUserId, user.id, email),
+		db.prepare('SELECT 1 FROM email_invites WHERE email = ? LIMIT 1').bind(email)
 	]);
-	return user;
+	return { ...user, signedUp: { invited: invited.results.length > 0 } };
 }
 
 /**

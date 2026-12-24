@@ -1,6 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { NAME_RULES, safeNext, setUsername } from '@brian/shared';
 import { env } from 'cloudflare:workers';
+import { track } from '#lib/server/analytics.ts';
 import { account } from '#lib/server/account.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -12,11 +13,13 @@ export const load: PageServerLoad = ({ locals, url }) => {
 };
 
 export const actions: Actions = {
-	default: async ({ locals, request, url }) => {
+	default: async (event) => {
+		const { locals, request, url } = event;
 		if (!locals.user) redirect(303, '/login');
 		const input = String((await request.formData()).get('username') ?? '');
 		const result = await setUsername(env.DB, locals.user.id, input);
 		if (!result.ok) return fail(400, { username: input, message: result.message });
+		track(event, locals.user, 'username_chosen', {});
 		// The starting subbrians/BRIAN.md is a nicety: a failure here mustn't block onboarding.
 		await account()
 			.setUp(locals.user.id)
