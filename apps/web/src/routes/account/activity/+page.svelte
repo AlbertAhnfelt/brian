@@ -81,70 +81,67 @@
 	<title>Activity · Brian</title>
 </svelte:head>
 
-<article class="plate sheet">
-	<p class="eyebrow">History</p>
-	<h1>Activity</h1>
-	<p class="lede">
-		Who changed what in your Brian and in the subbrians you're in: you, your friends, and the agents you all use. You can undo deletes,
-		moves, new pages and changes to subbrians. Edits can't be undone: Brian doesn't keep a page's earlier text.
-	</p>
+<h1>Activity</h1>
+<p class="lede">
+	Who changed what in your Brian and in the subbrians you're in: you, your friends, and the agents you all use. You can undo deletes,
+	moves, new pages and changes to subbrians. Edits can't be undone: Brian doesn't keep a page's earlier text.
+</p>
 
-	<form method="get" class="filters">
-		<label class="field">
-			Brian
-			<select name="brian">
-				<option value="">All</option>
-				<option value="personal" selected={data.filter.brian === 'personal'}>Your own</option>
-				{#each data.brians as b (b.id)}
-					<option value={b.id} selected={data.filter.brian === b.id}>{b.name}</option>
-				{/each}
-			</select>
-		</label>
-		<label class="field">
-			Person
-			<input name="person" value={data.filter.person ?? ''} placeholder="username" autocapitalize="none" spellcheck="false" autocomplete="off" />
-		</label>
-		<label class="field">
-			App
-			<input name="app" value={data.filter.app ?? ''} placeholder="Claude, Obsidian, website…" autocomplete="off" />
-		</label>
-		<button class="button small">Filter</button>
-		{#if filtered}<a href="/activity" class="clear">Clear</a>{/if}
-	</form>
-
-	{#if !data.entries.length}
-		<p class="empty">{filtered || data.filter.before ? 'Nothing here.' : 'Nothing yet. Changes show up here as you, your agents and your friends make them.'}</p>
-	{/if}
-
-	{#each days as group (group.day)}
-		<h2 class="day">{group.day}</h2>
-		<ul>
-			{#each group.entries as e (e.key)}
-				<li>
-					<span class="time muted">{time(e.at)}</span>
-					<span class="what">
-						<strong>{e.you ? 'You' : (e.who ?? 'Someone who has since left Brian')}</strong>
-						{#each sentence(e) as part, i (i)}{#if 'code' in part}<code>{part.code}</code>{:else if 'brian' in part}<a href="/b/{part.brian.id}">{part.brian.name}</a>{:else}{part.text}{/if}{/each}
-						<span class="muted">· {e.app === 'website' ? 'on the website' : `with ${e.app}`}</span>
-						{#if form?.key === e.key}
-							<span class={form.undone ? 'notice' : 'error'}>{form.undone ?? form.message}</span>
-						{/if}
-					</span>
-					{#if e.undoable}
-						<form method="post" action="?/undo" use:enhance>
-							<input type="hidden" name="key" value={e.key} />
-							<button class="button ghost small">Undo</button>
-						</form>
-					{/if}
-				</li>
+<form method="get" class="filters">
+	<label class="field">
+		Brian
+		<select name="brian">
+			<option value="">All</option>
+			<option value="personal" selected={data.filter.brian === 'personal'}>Your own</option>
+			{#each data.brians as b (b.id)}
+				<option value={b.id} selected={data.filter.brian === b.id}>{b.name}</option>
 			{/each}
-		</ul>
-	{/each}
+		</select>
+	</label>
+	<label class="field">
+		Person
+		<input name="person" value={data.filter.person ?? ''} placeholder="username" autocapitalize="none" spellcheck="false" autocomplete="off" />
+	</label>
+	<label class="field">
+		App
+		<input name="app" value={data.filter.app ?? ''} placeholder="Claude, Obsidian, website…" autocomplete="off" />
+	</label>
+	<button class="button small">Filter</button>
+	{#if filtered}<a href="/account/activity" class="clear">Clear</a>{/if}
+</form>
 
-	{#if data.before}
-		<p class="older"><a class="button ghost small" href={older}>Older <span aria-hidden="true">→</span></a></p>
-	{/if}
-</article>
+{#if !data.entries.length}
+	<p class="empty">{filtered || data.filter.before ? 'Nothing here.' : 'Nothing yet. Changes show up here as you, your agents and your friends make them.'}</p>
+{/if}
+
+{#each days as group (group.day)}
+	<h2 class="day">{group.day}</h2>
+	<ul>
+		{#each group.entries as e (e.key)}
+			<li>
+				<span class="time muted">{time(e.at)}</span>
+				<span class="what">
+					<strong>{e.you ? 'You' : (e.who ?? 'Someone who has since left Brian')}</strong>
+					{#each sentence(e) as part, i (i)}{#if 'code' in part}<code>{part.code}</code>{:else if 'brian' in part}<a href="/b/{part.brian.id}">{part.brian.name}</a>{:else}{part.text}{/if}{/each}
+					<span class="muted">· {e.app === 'website' ? 'on the website' : `with ${e.app}`}</span>
+					{#if form?.key === e.key}
+						<span class={form.undone ? 'notice' : 'error'}>{form.undone ?? form.message}</span>
+					{/if}
+				</span>
+				{#if e.undoable}
+					<form method="post" action="?/undo" use:enhance>
+						<input type="hidden" name="key" value={e.key} />
+						<button class="button ghost small">Undo</button>
+					</form>
+				{/if}
+			</li>
+		{/each}
+	</ul>
+{/each}
+
+{#if data.before}
+	<p class="older"><a class="button ghost small" href={older}>Older <span aria-hidden="true">→</span></a></p>
+{/if}
 
 <style>
 	/* The filters sit together on one grey bar. */

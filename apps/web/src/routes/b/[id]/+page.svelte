@@ -40,7 +40,7 @@
 		</dl>
 		<p class="small-print">
 			{view.brian.visibility === 'public' ? 'Anyone with this page’s link can sync to it as a viewer.' : 'Invite only.'}
-			<a href="/activity?brian={view.brian.id}">See its activity</a>.
+			<a href="/account/activity?brian={view.brian.id}">See its activity</a>.
 		</p>
 
 		<h2>Members <span class="count">{view.members.length}</span></h2>
