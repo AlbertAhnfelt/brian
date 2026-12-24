@@ -12,3 +12,7 @@ APPLE_PRIVATE_KEY=
 
 # Dev only (with RESTRICT_LOGIN=true): comma-separated emails allowed to sign in.
 ALLOWED_EMAILS=
+
+# Usage events (packages/shared/src/analytics.ts): the PostHog project key ("phc_…"). Without it
+# nothing is sent. The server has it too, in apps/server/.dev.vars.
+POSTHOG_KEY=
