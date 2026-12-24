@@ -10,7 +10,8 @@
 		"binding": "ASSETS",
 		"directory": ".svelte-kit/cloudflare"
 	},
-	"observability": { "enabled": true },
+	// Query strings carry login codes, so they stay out of the logs. Issues groups errors, for email alerts.
+	"observability": { "enabled": true, "redact_query_string": true, "issues": { "enabled": true } },
 	"workers_dev": false,
 	"preview_urls": false,
 
