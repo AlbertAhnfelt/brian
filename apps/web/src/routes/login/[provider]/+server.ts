@@ -1,10 +1,12 @@
 import { error, redirect } from '@sveltejs/kit';
 import { randomToken, safeNext } from '@brian/shared';
 import { env } from 'cloudflare:workers';
+import { track } from '#lib/server/analytics.ts';
 import { findProvider, LOGIN_COOKIE } from '#lib/server/auth/index.ts';
 import type { RequestHandler } from './$types';
 
-export const GET: RequestHandler = async ({ params, url, cookies, locals }) => {
+export const GET: RequestHandler = async (event) => {
+	const { params, url, cookies, locals } = event;
 	const provider = findProvider(env, params.provider);
 	if (!provider) error(404, 'Unknown login method');
 
@@ -24,5 +26,6 @@ export const GET: RequestHandler = async ({ params, url, cookies, locals }) => {
 	});
 
 	const redirectUri = `${url.origin}/login/${provider.id}/callback`;
+	if (!link) track(event, locals.user, 'sign_in_started', { provider: provider.id });
 	redirect(302, await provider.authUrl(env, redirectUri, { state, verifier }), { external: [provider.origin] });
 };

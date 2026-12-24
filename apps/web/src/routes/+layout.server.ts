@@ -8,5 +8,6 @@ export const load: LayoutServerLoad = async ({ locals }) => {
 	const invites = user?.username
 		? ((await env.DB.prepare('SELECT COUNT(*) AS n FROM invites WHERE user_id = ?').bind(user.id).first<number>('n')) ?? 0)
 		: 0;
-	return { user, invites, admin: isAdmin(env, user?.username) };
+	// The random ID for usage events has no business in the browser.
+	return { user: user && { email: user.email, username: user.username }, invites, admin: isAdmin(env, user?.username) };
 };

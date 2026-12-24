@@ -6,7 +6,7 @@ import { normalizeName, type Outcome, type Person } from '@brian/shared';
  * shows the username, never the email.
  */
 
-const ok: Outcome = { ok: true, value: undefined };
+const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
 const no = (message: string): { ok: false; message: string } => ({ ok: false, message });
 
 /** The person with exactly this username or email address, or null. Users without a username can't be found. */
@@ -39,12 +39,13 @@ export async function friendsOf(db: D1Database, userId: string): Promise<string[
 	return rows.results.map((r) => r.username);
 }
 
-export async function addFriend(db: D1Database, userId: string, username: string): Promise<Outcome> {
+/** `added`: false for someone who was a friend already. */
+export async function addFriend(db: D1Database, userId: string, username: string): Promise<Outcome<{ added: boolean }>> {
 	const friend = await db.prepare('SELECT id FROM users WHERE username = ?').bind(normalizeName(username)).first<string>('id');
 	if (!friend) return no('No such user.');
 	if (friend === userId) return no("That's you.");
-	await db.prepare('INSERT INTO friends (user_id, friend_id) VALUES (?, ?) ON CONFLICT DO NOTHING').bind(userId, friend).run();
-	return ok;
+	const result = await db.prepare('INSERT INTO friends (user_id, friend_id) VALUES (?, ?) ON CONFLICT DO NOTHING').bind(userId, friend).run();
+	return ok({ added: result.meta.changes > 0 });
 }
 
 export async function removeFriend(db: D1Database, userId: string, username: string): Promise<Outcome> {
@@ -52,5 +53,5 @@ export async function removeFriend(db: D1Database, userId: string, username: str
 		.prepare('DELETE FROM friends WHERE user_id = ? AND friend_id = (SELECT id FROM users WHERE username = ?)')
 		.bind(userId, normalizeName(username))
 		.run();
-	return ok;
+	return ok(undefined);
 }

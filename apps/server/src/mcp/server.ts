@@ -1,8 +1,9 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { getMcpAuthContext } from 'agents/mcp/server';
 import { env } from 'cloudflare:workers';
-import { appRecorded, formatBytes, LEGACY_FOLDER, LIMITS, setupNote, SUBBRIANS_DIR, subbrianDir, type ActivityEntry, type BrianSummary, type Outcome } from '@brian/shared';
+import { appRecorded, formatBytes, LEGACY_FOLDER, LIMITS, setupNote, SUBBRIANS_DIR, subbrianDir, type ActivityEntry, type BrianSummary, type Outcome, type Tool } from '@brian/shared';
 import { z } from 'zod';
+import { agentSavedPage, track } from '../analytics';
 import { activityOf } from '../brian/activity';
 import * as friends from '../brian/friends';
 import * as members from '../brian/members';
@@ -17,6 +18,9 @@ const label = (b: BrianSummary) => `subbrian "${b.name}", you're ${b.role === 'o
 
 /** Tools that write a page (named by `path`, or `to` for a move): what counts as a session log or a BRIAN.md change. */
 const WRITES = new Set(['write_page', 'edit_page', 'append_page', 'move_page']);
+
+/** The ones that save a page's contents, for the first page an agent saves. */
+const SAVES = new Set(['write_page', 'edit_page', 'append_page']);
 
 type Result = { content: { type: 'text'; text: string; annotations?: { audience?: ('user' | 'assistant')[]; priority?: number } }[]; isError?: boolean };
 
@@ -54,7 +58,7 @@ export async function createServer(): Promise<McpServer> {
 	 * the agent ride along as their own blocks, marked for the assistant (to act on, not to show):
 	 * the setup note while it's pending, otherwise a nudge when the app hasn't logged in a while.
 	 */
-	const tool = ((name: string, config: unknown, handler: (...args: unknown[]) => Promise<Result>) =>
+	const tool = ((name: Tool, config: unknown, handler: (...args: unknown[]) => Promise<Result>) =>
 		server.registerTool(name, config as never, (async (...args: unknown[]) => {
 			const started = Date.now();
 			const result = await handler(...args);
@@ -63,11 +67,24 @@ export async function createServer(): Promise<McpServer> {
 			const kind = result.isError ? 'call' : captureKind(name, args[0]);
 			if (kind === 'log') log('info', 'session_log.written', { userId: props.userId, client: app, tool: name, path: pathOf(args[0]) });
 			if (kind === 'brian_md') log('info', 'capture.brian_md', { userId: props.userId, client: app, tool: name });
+			track(env, vault.usage, '$mcp_tool_call', {
+				app,
+				$mcp_tool_name: name,
+				$mcp_resource_name: name,
+				$mcp_is_error: !fields.ok,
+				$mcp_duration_ms: fields.ms,
+				$mcp_client_name: app
+			});
+			if (kind === 'log') track(env, vault.usage, 'session_log_written', { app });
+			if (fields.ok && SAVES.has(name)) agentSavedPage(env, props.userId, vault.usage, app);
 			const notes: string[] = [];
 			if (setup) notes.push(setup);
 			if (vault.username && logs) {
 				const recorded = await recordCall(env.DB, props.userId, app, kind, !setup);
-				if (recorded.nudge) notes.push(nudgeNote(vault.username, app, `${logs}YYYY-MM/`, recorded.calls, recorded.minutes));
+				if (recorded.nudge) {
+					notes.push(nudgeNote(vault.username, app, `${logs}YYYY-MM/`, recorded.calls, recorded.minutes));
+					track(env, vault.usage, 'session_log_reminder_sent', { app });
+				}
 			}
 			if (!notes.length) return result;
 			return { ...result, content: [...result.content, ...notes.map((note) => ({ type: 'text' as const, text: note, annotations: { audience: ['assistant' as const], priority: 1 } }))] };
@@ -317,6 +334,7 @@ export async function createServer(): Promise<McpServer> {
 		({ name, visibility }) =>
 			manage(async () => {
 				const b = outcome(await members.createBrian(env, props.userId, name, visibility, app));
+				track(env, vault.usage, 'subbrian_created', { app, visibility: b.visibility });
 				return `Created ${subbrianDir(b.mount)} ("${b.name}", ${b.visibility}); you're the owner. Page: ${link(b.id)}\nNext, fill in ${subbrianDir(b.mount)}BRIAN.md: what this subbrian is for and how it's organised. Then share it with share_subbrian if ${vault.username} wants to.`;
 			})
 	);
@@ -351,6 +369,7 @@ export async function createServer(): Promise<McpServer> {
 			manage(async () => {
 				const b = vault.brian(brian);
 				const sent = outcome(await members.invite(env, props.userId, b.id, who, role, app));
+				track(env, vault.usage, 'invitation_sent', { app, by: who.includes('@') ? 'email' : 'username', role });
 				return sent === 'account'
 					? `Invited ${who.trim()} to "${b.name}" as ${role === 'editor' ? 'an editor' : 'a viewer'}. They join once they accept, at ${env.BASE_URL}/subbrians or through their own agent.`
 					: `Invited ${who.trim().toLowerCase()} to "${b.name}" as ${role === 'editor' ? 'an editor' : 'a viewer'}. The invitation waits for whoever signs in at ${env.BASE_URL} with that address; they join once they accept. Brian doesn't send an email, so let them know.`;
@@ -443,6 +462,7 @@ export async function createServer(): Promise<McpServer> {
 				if (b.role !== 'owner') throw new Error(`Only the owner can delete "${b.name}". To stop having it in this Brian, use leave_subbrian.`);
 				if (confirm.trim().toLowerCase() !== b.name) throw new Error(`To confirm, pass the subbrian's name exactly: "${b.name}".`);
 				outcome(await members.deleteBrian(env, props.userId, b.id, app));
+				track(env, vault.usage, 'subbrian_deleted', { app, visibility: b.visibility });
 				return `Moved "${b.name}" to the trash, for every member. restore_subbrian brings it back until ${day(Date.now() / 1000 + LIMITS.trashDays * 86400)}; after that it's erased.`;
 			})
 	);
@@ -478,10 +498,12 @@ export async function createServer(): Promise<McpServer> {
 				if (found.length !== 1) throw new Error(found.length ? `More than one invitation to a "${key}": pass its id (whoami lists them).` : `No invitation to "${brian.trim()}".`);
 				const invite = found[0];
 				if (!accept) {
-					outcome(await members.declineInvite(env, props.userId, invite.brianId));
+					const declined = outcome(await members.declineInvite(env, props.userId, invite.brianId));
+					if (declined) track(env, vault.usage, 'invitation_declined', { app, ...declined });
 					return `Declined the invitation to "${invite.brianName}".`;
 				}
 				const b = outcome(await members.acceptInvite(env, props.userId, invite.brianId, app));
+				track(env, vault.usage, 'invitation_accepted', { app, ...b.invite });
 				return `Joined "${b.name}" as ${b.role === 'editor' ? 'an editor' : 'a viewer'}. It's at ${subbrianDir(b.mount)}.`;
 			})
 	);
@@ -497,6 +519,7 @@ export async function createServer(): Promise<McpServer> {
 				const id = /b_[0-9a-f-]{36}/i.exec(given)?.[0];
 				if (!id) throw new Error('That isn\'t a subbrian link: it looks like https://mybrian.dev/b/b_….');
 				const b = outcome(await members.join(env, props.userId, id.toLowerCase(), app));
+				if (b.joined) track(env, vault.usage, 'public_subbrian_joined', { app });
 				return `"${b.name}" is at ${subbrianDir(b.mount)}, read-only${b.role === 'viewer' ? '' : ` (you're ${b.role === 'owner' ? 'its owner' : 'an editor'})`}.`;
 			})
 	);
@@ -518,8 +541,9 @@ export async function createServer(): Promise<McpServer> {
 					return found ? `${found.username}${found.you ? ' (that\'s you)' : found.friend ? ' (a friend)' : ''}` : 'Nobody with that exact username or email.';
 				});
 			return manage(async () => {
-				if (action === 'add') outcome(await friends.addFriend(env.DB, props.userId, person));
-				else outcome(await friends.removeFriend(env.DB, props.userId, person));
+				if (action === 'add') {
+					if (outcome(await friends.addFriend(env.DB, props.userId, person)).added) track(env, vault.usage, 'friend_added', { app });
+				} else outcome(await friends.removeFriend(env.DB, props.userId, person));
 				return action === 'add' ? `Added ${person.toLowerCase()} as a friend.` : `Removed ${person.toLowerCase()} from friends.`;
 			});
 		}

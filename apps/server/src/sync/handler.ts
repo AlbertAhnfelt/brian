@@ -1,5 +1,6 @@
 import { LAYOUT_HEADER, SUBBRIANS } from '@brian/shared';
 import type { SyncBrian, SyncSession } from '@brian/sync';
+import { obsidianSynced } from '../analytics';
 import { renameBrian } from '../brian/members';
 import { Brian } from '../brian/router';
 import { log } from '../log';
@@ -37,6 +38,7 @@ export async function syncSession(request: Request, env: Env, props: Props): Pro
 		}))
 	]);
 	log('info', 'sync.session', { userId: props.userId, client: props.client ?? null, brians: brians.length, only });
+	obsidianSynced(env, props.userId, brian.usage);
 	return Response.json({ username: brian.username, brians, layout: SUBBRIANS } satisfies SyncSession, { headers: { 'Cache-Control': 'no-store' } });
 }
 

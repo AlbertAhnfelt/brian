@@ -1,5 +1,6 @@
 import { AuthorizationError, CimdFetchError } from '@cloudflare/workers-oauth-provider';
-import { getSessionUser, loginAllowed, readCookie, SESSION_COOKIE, type User } from '@brian/shared';
+import { capture, getSessionUser, loginAllowed, readCookie, SESSION_COOKIE, type User } from '@brian/shared';
+import { later, track } from '../analytics';
 import { SCOPE, type Props } from '../props';
 import { consentPage } from './consent';
 import { escape, page } from './html';
@@ -52,6 +53,7 @@ async function showConsent(request: Request, env: Env, user: User): Promise<Resp
 	const authRequest = await oauth.parseAuthRequest(request);
 	const details = await oauth.describeConsent(authRequest);
 	const consent = await oauth.beginConsent(authRequest);
+	track(env, user, 'app_approval_shown', { app: details.clientName });
 	consent.headers.set('Content-Type', 'text/html; charset=utf-8');
 	return new Response(consentPage(details, consent.handle, user.email), { headers: consent.headers });
 }
@@ -63,6 +65,10 @@ async function submitConsent(request: Request, env: Env, user: User): Promise<Re
 
 	if (form.get('decision') !== 'approve') {
 		const denied = await oauth.denyConsent(request, handle);
+		later(async () => {
+			const app = await oauth.lookupClient(denied.request.clientId);
+			await capture(env, env.BASE_URL, user, 'app_denied', { app: app?.clientName });
+		});
 		return new Response(null, { status: 302, headers: denied.headers });
 	}
 
@@ -77,6 +83,7 @@ async function submitConsent(request: Request, env: Env, user: User): Promise<Re
 		scope: approved.request.scope,
 		props
 	});
+	track(env, user, 'app_approved', { app: client });
 	approved.headers.set('Location', redirectTo);
 	return new Response(null, { status: 302, headers: approved.headers });
 }

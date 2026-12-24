@@ -76,6 +76,11 @@ export interface AccountRpc {
 	agentsManageBrians(userId: string): Promise<boolean>;
 	setAgentsManageBrians(userId: string, allowed: boolean): Promise<void>;
 
+	/** Whether usage events are sent about this user (analytics.ts). */
+	analytics(userId: string): Promise<boolean>;
+	/** Off also deletes what PostHog has about them; on again starts over with a new random ID. */
+	setAnalytics(userId: string, on: boolean): Promise<void>;
+
 	// Friends: exact-match search by username or email, and a one-way list.
 	findPerson(userId: string, query: string): Promise<Person | null>;
 	friends(userId: string): Promise<string[]>;

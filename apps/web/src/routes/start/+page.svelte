@@ -1,12 +1,11 @@
 <script lang="ts">
 	import { tick as settled } from 'svelte';
 	import { page } from '$app/state';
+	import type { SetupStep as StepId } from '@brian/shared';
 	import Copy from '#lib/components/Copy.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
-
-	type StepId = 'obsidian' | 'agents' | 'try' | 'headstart' | 'share';
 
 	/** Steps ticked by hand, kept in this browser. Steps Brian can see for itself tick themselves. */
 	let ticked = $state<Partial<Record<StepId, boolean>>>({});
@@ -23,6 +22,8 @@
 	async function tick(id: StepId, value = true) {
 		ticked = { ...ticked, [id]: value };
 		localStorage.setItem(storageKey, JSON.stringify(ticked));
+		// For our usage statistics. The guide works the same if this fails.
+		if (value) fetch('/start/step', { method: 'POST', body: new URLSearchParams({ step: id }) }).catch(() => {});
 		if (!value || !core.includes(id)) return;
 		// The finished step closes and the next one opens: bring that one into view.
 		await settled();

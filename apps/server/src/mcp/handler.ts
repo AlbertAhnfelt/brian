@@ -1,6 +1,7 @@
 import { insufficientScope, type OAuthResourceContext } from '@cloudflare/workers-oauth-provider';
 import { loginAllowed } from '@brian/shared';
 import { createMcpHandler } from 'agents/mcp/server';
+import { limitHit, usageOf } from '../analytics';
 import { tooMany } from '../limits';
 import { SCOPE, type Props } from '../props';
 import { syncMount, syncSession } from '../sync/handler';
@@ -20,7 +21,11 @@ export const mcpHandler = {
 
 /** Per user, whatever app they come through: MCP tool calls and sync tickets. */
 async function limitMcp(request: Request, env: Env, ctx: OAuthResourceContext<Props>): Promise<Response> {
-	if (!(await env.MCP_LIMITER.limit({ key: ctx.props.userId })).success) return tooMany('requests to your Brian');
+	const { userId, client } = ctx.props;
+	if (!(await env.MCP_LIMITER.limit({ key: userId })).success) {
+		limitHit(env, 'mcp', client, () => usageOf(env.DB, userId), userId);
+		return tooMany('requests to your Brian');
+	}
 	const path = new URL(request.url).pathname;
 	if (path === '/mcp/sync' || path === '/mcp/sync/mount') {
 		if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });

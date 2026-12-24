@@ -1,4 +1,5 @@
 import { agentRules, LEGACY_FOLDER, rootBrianRules, SUBBRIANS, SUBBRIANS_DIR, subbrianDir, type BrianSummary } from '@brian/shared';
+import { NO_USAGE, USAGE_COLUMNS, type Usage } from '../analytics';
 import { foldPath, normalizePath, normalizePrefix, VaultError } from '../vault/paths';
 import type { Author, FolderEntry, Listing, Page, SearchHit, SearchOptions, Vault } from '../vault/vault';
 import { membershipsOf, personalVault, type Bindings } from './members';
@@ -45,16 +46,18 @@ export class Brian {
 		readonly brians: BrianSummary[],
 		private source: string,
 		/** The switch on /account: whether agents may create, share, change and delete brians. */
-		readonly managesBrians: boolean
+		readonly managesBrians: boolean,
+		/** For usage events (analytics.ts). */
+		readonly usage: Usage
 	) {}
 
 	/** `source` names what the user is working through ("Claude", "Obsidian"), for page history. */
 	/** `rules: false` skips refreshing the root BRIAN.md, for reads that shouldn't write. */
 	static async load(env: Bindings, userId: string, source: string, { rules = true } = {}): Promise<Brian> {
 		const [user, brians] = await Promise.all([
-			env.DB.prepare('SELECT username, agents_manage_brians FROM users WHERE id = ?')
+			env.DB.prepare(`SELECT username, agents_manage_brians, ${USAGE_COLUMNS} FROM users WHERE id = ?`)
 				.bind(userId)
-				.first<{ username: string | null; agents_manage_brians: number }>(),
+				.first<{ username: string | null; agents_manage_brians: number } & Usage>(),
 			membershipsOf(env.DB, userId)
 		]);
 		const username = user?.username ?? null;
@@ -62,7 +65,7 @@ export class Brian {
 		// The root BRIAN.md carries the rules for agents that work on the files directly. A failure
 		// here (a full brian, say) must not stop the user's own request.
 		if (username && rules) await env.VAULT.getByName(userId).ensureRules(rootBrianRules(username)).catch((error: Error) => console.error('ensureRules failed', error.message));
-		return new Brian(env, userId, username, brians, source, user?.agents_manage_brians === 1);
+		return new Brian(env, userId, username, brians, source, user?.agents_manage_brians === 1, user ?? NO_USAGE);
 	}
 
 	/**

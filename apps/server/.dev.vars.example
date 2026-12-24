@@ -1,2 +1,12 @@
 # Dev only (with RESTRICT_LOGIN=true): comma-separated emails allowed to sign in.
 ALLOWED_EMAILS=
+
+# Usage events (packages/shared/src/analytics.ts). Without the project key nothing is sent.
+# The project key ("phc_…"), set on the website's Worker too:
+# POSTHOG_KEY=
+# To delete people from PostHog when they turn usage events off or delete their account: a personal
+# API key with the scope person:write, and the project's ID (a number).
+# POSTHOG_PRIVATE_KEY=
+# POSTHOG_PROJECT_ID=
+# Only for trying it out against a fake server, instead of https://eu.i.posthog.com:
+# POSTHOG_HOST=http://localhost:9999

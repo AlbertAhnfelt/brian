@@ -1,12 +1,18 @@
 import { getOAuthApi } from '@cloudflare/workers-oauth-provider';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { oauthOptions } from './oauth';
-import { subbrianDir, type AccountRpc, type ActivityFilter, type ActivityPage, type ReaderHit, type ReaderView, type BrianSummary, type BrianView, type Connection, type DeletedBrian, type Invite, type Invited, type Outcome, type Person, type Role, type Visibility } from '@brian/shared';
+import { capture, subbrianDir, type AccountRpc, type ActivityFilter, type ActivityPage, type ReaderHit, type ReaderView, type BrianSummary, type BrianView, type Connection, type DeletedBrian, type EventFields, type Invite, type Invited, type Outcome, type Person, type Role, type Visibility } from '@brian/shared';
+import { analyticsOn, daysSince, later, setAnalytics, track, trackUser, usageOf } from './analytics';
 import * as activity from './brian/activity';
 import * as friends from './brian/friends';
 import * as members from './brian/members';
 import * as reader from './brian/reader';
 import type { ExportedPage } from './vault/vault';
+
+const done: Outcome = { ok: true, value: undefined };
+
+/** What usage events from here say was used. */
+const app = 'website';
 
 /**
  * Account management for the website, over a service binding. Not reachable from the internet:
@@ -27,8 +33,16 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 
 	/** Revokes the app, then closes the user's sync sockets: the revoked app can't open new ones. */
 	async disconnect(userId: string, grantId: string): Promise<void> {
-		await getOAuthApi(oauthOptions, this.env).revokeGrant(grantId, userId);
+		const oauth = getOAuthApi(oauthOptions, this.env);
+		// Read first: it's gone afterwards.
+		const grant = this.env.POSTHOG_KEY && (await this.grants(userId).catch(() => [])).find((g) => g.id === grantId);
+		await oauth.revokeGrant(grantId, userId);
 		await members.closeSync(this.env, userId);
+		if (!grant) return;
+		later(async () => {
+			const [app, who] = await Promise.all([oauth.lookupClient(grant.clientId), usageOf(this.env.DB, userId)]);
+			await capture(this.env, this.env.BASE_URL, who, 'app_disconnected', { app: app?.clientName, days_connected: daysSince(grant.createdAt) });
+		});
 	}
 
 	/**
@@ -41,19 +55,25 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 			const shared = await this.env.VAULT.getByName(brian.id).exportAll(false);
 			pages.push(...shared.map((page) => ({ ...page, path: subbrianDir(brian.mount) + page.path })));
 		}
+		trackUser(this.env, userId, 'notes_exported', { app });
 		return pages;
 	}
 
 	/**
 	 * Revokes every connected app, erases the personal brian and the subbrians the user owns, and
-	 * leaves the others. The website deletes the user rows.
+	 * leaves the others. Usage events stop, and what PostHog has is deleted by the daily cron. The
+	 * website deletes the user rows.
 	 */
 	async deleteAccount(userId: string): Promise<void> {
 		// No client lookups here: a CIMD client's metadata fetch must not be able to slow deletion.
 		const oauth = getOAuthApi(oauthOptions, this.env);
+		const usage = await usageOf(this.env.DB, userId);
 		for (const grant of await this.grants(userId)) await oauth.revokeGrant(grant.id, userId);
 		await members.removeUserFromBrians(this.env, userId);
 		await this.env.VAULT.getByName(userId).destroy();
+		// PostHog deletes them later, from the list this puts them on: it can't hold up the deletion.
+		await setAnalytics(this.env.DB, userId, false);
+		track(this.env, usage, 'account_deleted', { app, days_since_sign_up: daysSince(usage.createdAt) });
 	}
 
 	/** After the username is chosen: writes the starting subbrians/BRIAN.md. */
@@ -69,8 +89,10 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return members.viewBrian(this.env.DB, userId, brianId);
 	}
 
-	createBrian(userId: string, name: string, visibility: Visibility): Promise<Outcome<BrianSummary>> {
-		return members.createBrian(this.env, userId, name, visibility);
+	async createBrian(userId: string, name: string, visibility: Visibility): Promise<Outcome<BrianSummary>> {
+		const created = await members.createBrian(this.env, userId, name, visibility);
+		if (created.ok) trackUser(this.env, userId, 'subbrian_created', { app, visibility: created.value.visibility });
+		return created;
 	}
 
 	setVisibility(userId: string, brianId: string, visibility: Visibility): Promise<Outcome> {
@@ -81,8 +103,10 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return members.renameBrian(this.env, userId, brianId, name);
 	}
 
-	invite(userId: string, brianId: string, who: string, role: Exclude<Role, 'owner'>): Promise<Outcome<Invited>> {
-		return members.invite(this.env, userId, brianId, who, role);
+	async invite(userId: string, brianId: string, who: string, role: Exclude<Role, 'owner'>): Promise<Outcome<Invited>> {
+		const sent = await members.invite(this.env, userId, brianId, who, role);
+		if (sent.ok) trackUser(this.env, userId, 'invitation_sent', { app, by: who.includes('@') ? 'email' : 'username', role });
+		return sent;
 	}
 
 	cancelInvite(userId: string, brianId: string, who: string): Promise<Outcome> {
@@ -93,12 +117,17 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return members.invitesOf(this.env.DB, userId);
 	}
 
-	acceptInvite(userId: string, brianId: string): Promise<Outcome<BrianSummary>> {
-		return members.acceptInvite(this.env, userId, brianId);
+	async acceptInvite(userId: string, brianId: string): Promise<Outcome<BrianSummary>> {
+		const accepted = await members.acceptInvite(this.env, userId, brianId);
+		if (accepted.ok) trackUser(this.env, userId, 'invitation_accepted', { app, ...accepted.value.invite });
+		return accepted;
 	}
 
-	declineInvite(userId: string, brianId: string): Promise<Outcome> {
-		return members.declineInvite(this.env, userId, brianId);
+	async declineInvite(userId: string, brianId: string): Promise<Outcome> {
+		const declined = await members.declineInvite(this.env, userId, brianId);
+		if (!declined.ok) return declined;
+		if (declined.value) trackUser(this.env, userId, 'invitation_declined', { app, ...declined.value });
+		return done;
 	}
 
 	setRole(userId: string, brianId: string, username: string, role: Exclude<Role, 'owner'>): Promise<Outcome> {
@@ -109,16 +138,21 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return members.removeMember(this.env, userId, brianId, username);
 	}
 
-	join(userId: string, brianId: string): Promise<Outcome<BrianSummary>> {
-		return members.join(this.env, userId, brianId);
+	async join(userId: string, brianId: string): Promise<Outcome<BrianSummary>> {
+		const joined = await members.join(this.env, userId, brianId);
+		if (joined.ok && joined.value.joined) trackUser(this.env, userId, 'public_subbrian_joined', { app });
+		return joined;
 	}
 
 	leave(userId: string, brianId: string): Promise<Outcome> {
 		return members.leave(this.env, userId, brianId);
 	}
 
-	deleteBrian(userId: string, brianId: string): Promise<Outcome> {
-		return members.deleteBrian(this.env, userId, brianId);
+	async deleteBrian(userId: string, brianId: string): Promise<Outcome> {
+		const deleted = await members.deleteBrian(this.env, userId, brianId);
+		if (!deleted.ok) return deleted;
+		trackUser(this.env, userId, 'subbrian_deleted', { app, visibility: deleted.value.visibility });
+		return done;
 	}
 
 	deletedBrians(userId: string): Promise<DeletedBrian[]> {
@@ -133,8 +167,15 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return activity.activityOf(this.env, userId, filter);
 	}
 
-	undo(userId: string, key: string): Promise<Outcome<string>> {
-		return activity.undo(this.env, userId, key);
+	async undo(userId: string, key: string): Promise<Outcome<string>> {
+		const undone = await activity.undo(this.env, userId, key);
+		if (undone.ok && this.env.POSTHOG_KEY) {
+			later(async () => {
+				const [change, who] = await Promise.all([activity.changeOf(this.env.DB, key), usageOf(this.env.DB, userId)]);
+				await capture(this.env, this.env.BASE_URL, who, 'undo_used', { app, change: change as EventFields<'undo_used'>['change'] });
+			});
+		}
+		return undone;
 	}
 
 	agentsManageBrians(userId: string): Promise<boolean> {
@@ -145,6 +186,14 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return members.setAgentsManageBrians(this.env.DB, userId, allowed);
 	}
 
+	analytics(userId: string): Promise<boolean> {
+		return analyticsOn(this.env.DB, userId);
+	}
+
+	setAnalytics(userId: string, on: boolean): Promise<void> {
+		return setAnalytics(this.env.DB, userId, on);
+	}
+
 	findPerson(userId: string, query: string): Promise<Person | null> {
 		return friends.findPerson(this.env.DB, userId, query);
 	}
@@ -153,8 +202,11 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return friends.friendsOf(this.env.DB, userId);
 	}
 
-	addFriend(userId: string, username: string): Promise<Outcome> {
-		return friends.addFriend(this.env.DB, userId, username);
+	async addFriend(userId: string, username: string): Promise<Outcome> {
+		const friend = await friends.addFriend(this.env.DB, userId, username);
+		if (!friend.ok) return friend;
+		if (friend.value.added) trackUser(this.env, userId, 'friend_added', { app });
+		return done;
 	}
 
 	removeFriend(userId: string, username: string): Promise<Outcome> {
