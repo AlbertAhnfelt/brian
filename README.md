@@ -112,13 +112,22 @@ Copy `apps/obsidian/dist/main.js` and `apps/obsidian/manifest.json` into `<vault
 
 ### Environments and deploying
 
-| | Where | Deploy |
+| | Where | Deploys |
 |---|---|---|
 | local | http://localhost:5173 | — (data in `.wrangler/state`) |
-| dev | https://dev.mybrian.dev | `pnpm --filter @brian/server deploy:dev`, then the same for `@brian/web` |
-| prod | https://mybrian.dev | `pnpm --filter @brian/server deploy:prod`, then the same for `@brian/web` |
+| dev | https://dev.mybrian.dev | every pull request and every push to `main` |
+| prod | https://mybrian.dev | when the `production` branch moves to a commit that is on `main`: `git push origin <commit>:production` |
 
-Each environment has its own D1 database, KV namespace, secrets and OAuth apps. Secrets come from `.dev.vars` locally and `wrangler secret put NAME --env dev|prod` when deployed. Deploy in this order: D1 migrations (`pnpm --filter @brian/server db:migrate:dev`), then the server, then the website, because the website calls the server's Account RPC.
+GitHub deploys both (`.github/workflows/deploy.yml`): it runs the checks and tests, then deploys the server and after it the website, because the website calls the server's Account RPC. Pull requests share the one dev site, so the latest deploy wins.
+
+Some things don't go through GitHub, because its Cloudflare token (the `CLOUDFLARE_TOKEN` secret) can only change Workers:
+
+- **D1 migrations** come first: `pnpm --filter @brian/server db:migrate:dev` before opening the pull request, `db:migrate:prod` before moving `production`. Code that is already running has to work with the new schema.
+- **Routes and cron triggers:** changed routes and crons only take effect with a full `pnpm --filter @brian/server deploy:prod` (or `@brian/web`, or `deploy:dev`) from a computer.
+
+Each environment has its own D1 database, KV namespace, secrets and OAuth apps. Secrets come from `.dev.vars` locally and `wrangler secret put NAME --env dev|prod` when deployed.
+
+Logs are in Cloudflare under each Worker's Observability tab, without query strings, and errors are grouped under Issues.
 
 Setting `RESTRICT_LOGIN` to `"true"` limits sign-in to the emails in the `ALLOWED_EMAILS` secret (comma-separated), set on both Workers. Dev uses this. With the list missing, nobody can sign in.
 
