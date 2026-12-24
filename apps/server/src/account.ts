@@ -2,6 +2,7 @@ import { getOAuthApi } from '@cloudflare/workers-oauth-provider';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { oauthOptions } from './oauth';
 import { subbrianDir, type AccountRpc, type ActivityFilter, type ActivityPage, type ReaderHit, type ReaderView, type BrianSummary, type BrianView, type Connection, type DeletedBrian, type Invite, type Invited, type Outcome, type Person, type Role, type Visibility } from '@brian/shared';
+import { analyticsOn, setAnalytics } from './analytics';
 import * as activity from './brian/activity';
 import * as friends from './brian/friends';
 import * as members from './brian/members';
@@ -46,7 +47,8 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 
 	/**
 	 * Revokes every connected app, erases the personal brian and the subbrians the user owns, and
-	 * leaves the others. The website deletes the user rows.
+	 * leaves the others. Usage events stop, and what PostHog has is deleted by the daily cron. The
+	 * website deletes the user rows.
 	 */
 	async deleteAccount(userId: string): Promise<void> {
 		// No client lookups here: a CIMD client's metadata fetch must not be able to slow deletion.
@@ -54,6 +56,8 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		for (const grant of await this.grants(userId)) await oauth.revokeGrant(grant.id, userId);
 		await members.removeUserFromBrians(this.env, userId);
 		await this.env.VAULT.getByName(userId).destroy();
+		// PostHog deletes them later, from the list this puts them on: it can't hold up the deletion.
+		await setAnalytics(this.env.DB, userId, false);
 	}
 
 	/** After the username is chosen: writes the starting subbrians/BRIAN.md. */
@@ -143,6 +147,14 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 
 	setAgentsManageBrians(userId: string, allowed: boolean): Promise<void> {
 		return members.setAgentsManageBrians(this.env.DB, userId, allowed);
+	}
+
+	analytics(userId: string): Promise<boolean> {
+		return analyticsOn(this.env.DB, userId);
+	}
+
+	setAnalytics(userId: string, on: boolean): Promise<void> {
+		return setAnalytics(this.env.DB, userId, on);
 	}
 
 	findPerson(userId: string, query: string): Promise<Person | null> {

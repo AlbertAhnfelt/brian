@@ -1,3 +1,5 @@
+import { newAnalyticsId } from './analytics';
+
 export type Provider = 'google' | 'github' | 'apple';
 
 export interface User {
@@ -6,6 +8,8 @@ export interface User {
 	name: string | null;
 	/** Null until the user picks one, right after their first login. */
 	username: string | null;
+	/** Their random ID in usage events (analytics.ts). Null when they've turned those off. */
+	analyticsId: string | null;
 }
 
 /** What a login provider tells us about the person. `email` must be verified by the provider. */
@@ -25,7 +29,7 @@ export interface Profile {
 export async function signIn(db: D1Database, profile: Profile): Promise<User> {
 	const known = await db
 		.prepare(
-			`SELECT users.id, users.email, users.name, users.username FROM accounts
+			`SELECT users.id, users.email, users.name, users.username, users.analytics_id AS analyticsId FROM accounts
 			 JOIN users ON users.id = accounts.user_id
 			 WHERE accounts.provider = ? AND accounts.provider_user_id = ?`
 		)
@@ -34,9 +38,9 @@ export async function signIn(db: D1Database, profile: Profile): Promise<User> {
 	if (known) return known;
 
 	const email = profile.email.toLowerCase();
-	const user: User = { id: crypto.randomUUID(), email, name: profile.name, username: null };
+	const user: User = { id: crypto.randomUUID(), email, name: profile.name, username: null, analyticsId: newAnalyticsId() };
 	await db.batch([
-		db.prepare('INSERT INTO users (id, email, name) VALUES (?, ?, ?)').bind(user.id, user.email, user.name),
+		db.prepare('INSERT INTO users (id, email, name, analytics_id) VALUES (?, ?, ?, ?)').bind(user.id, user.email, user.name, user.analyticsId),
 		db
 			.prepare('INSERT INTO accounts (provider, provider_user_id, user_id, email) VALUES (?, ?, ?, ?)')
 			.bind(profile.provider, profile.providerUserId, user.id, email)

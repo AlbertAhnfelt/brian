@@ -130,6 +130,19 @@
 <a href="/account/export" class="button ghost" data-sveltekit-reload>Export as zip</a>
 <p class="small-print">All your pages, as markdown files.</p>
 
+<h2>Usage statistics</h2>
+<form method="post" action="?/analytics" use:enhance class="switch">
+	<label class="toggle">
+		<input type="checkbox" name="on" checked={data.analytics} onchange={(event) => event.currentTarget.form?.requestSubmit()} />
+		Share how I use Brian
+	</label>
+	<noscript><button class="button ghost small">Save</button></noscript>
+</form>
+<p class="small-print">
+	Shows us what works and what doesn't: which apps connect and which tools they use, for example. Never your notes, their names, what you
+	search for, or who you are. Turning it off also deletes what was collected about you. <a href="/privacy#statistics">More about this.</a>
+</p>
+
 <h2>Sessions</h2>
 <form method="post" action="?/signOutEverywhere">
 	<button class="button ghost">Sign out everywhere</button>

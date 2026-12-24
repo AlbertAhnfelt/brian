@@ -1,4 +1,5 @@
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
+import { backfillAnalyticsIds, deleteFromPostHog } from './analytics';
 import { purgeDeletedBrians } from './brian/members';
 import { limitAuth } from './limits';
 import { log } from './log';
@@ -21,10 +22,16 @@ async function fetchLogged(request: Request, env: Env, ctx: ExecutionContext): P
 
 export default {
 	fetch: async (request, env, ctx) => (await limitAuth(request, env)) ?? fetchLogged(request, env, ctx),
-	/** Daily: erases the brians that have been in the trash longer than LIMITS.trashDays. */
+	/** Daily: erases the brians that have been in the trash longer than LIMITS.trashDays, and catches up on usage events' housekeeping. */
 	async scheduled(_controller, env) {
-		const purged = await purgeDeletedBrians(env);
-		if (purged) log('info', 'brians.purged', { count: purged });
+		try {
+			const purged = await purgeDeletedBrians(env);
+			if (purged) log('info', 'brians.purged', { count: purged });
+		} finally {
+			// Also when erasing brians fails.
+			await backfillAnalyticsIds(env.DB);
+			await deleteFromPostHog(env);
+		}
 	}
 } satisfies ExportedHandler<Env>;
 
