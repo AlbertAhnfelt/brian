@@ -63,11 +63,12 @@ apps/
                 a Yjs document and history per page) and its sync WebSockets
     src/sync/   POST /mcp/sync (sync tickets) and GET /sync/socket
     src/account.ts  Account RPC the website calls over a service binding
+    src/analytics.ts  Usage events: the switch on /account, and deleting people from PostHog
     migrations/ D1 schema (shared with web)
   obsidian/   The Obsidian plugin: sign-in, one sync engine per brian, vault events
 packages/
   shared/     Used by both apps: users, usernames, sessions, brian types, agent rules and
-              BRIAN.md templates, LIMITS (every tunable amount), crypto helpers
+              BRIAN.md templates, LIMITS (every tunable amount), crypto helpers, usage events
   sync/       Shared by the server and the plugin: the sync protocol, text → Yjs edits,
               path rules, and the headless sync engine (BrianSync)
 ```
@@ -86,6 +87,10 @@ On every MCP request, `src/brian/router.ts` loads the user's memberships and rou
 The agents' folder was called `brian/` until November 2026. A personal brian still laid out that way is moved to `subbrians/` once, as one change, on its user's next request (`Vault.adoptSubbrians`, through `personalVault()` in `members.ts`); devices follow it like any folder move. The Obsidian plugin moves its own copy before it starts syncing, and sends `X-Brian-Layout: subbrians`: the server refuses older plugins with a request to update. For a while, agents' paths under `brian/` are read as `subbrians/` (`current()` in `router.ts`). The name lives in one place, `packages/shared/src/folders.ts`.
 
 Users choose a username once, on `/welcome`, before an app can connect. Subbrians are managed on `/subbrians` and `/b/<id>`. Limits (pages per brian, page size, subbrians per user, …) live in `packages/shared/src/limits.ts`.
+
+### Usage events
+
+Brian sends events about how it's used to [PostHog](https://posthog.com) (EU cloud), from the server and the website's Worker, never from the browser or the plugin. `packages/shared/src/analytics.ts` is the only way out: it lists every event, its fields and the values they may have, and drops everything else. Note text, page names and paths, search words, subbrian names, usernames, emails, IP addresses and user IDs are never sent; tests check it. People are a random ID (`users.analytics_id`), and page views aren't tied to anyone. The switch on `/account` stops it all for a user; that and deleting an account put their random ID in `analytics_deletions`, which the daily cron works through. Without `POSTHOG_KEY` nothing is sent.
 
 ### Local development
 
