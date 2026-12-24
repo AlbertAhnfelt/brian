@@ -242,3 +242,16 @@ export async function capture<E extends EventName>(config: AnalyticsConfig, orig
 		console.warn({ level: 'warn', event: 'analytics.failed', name: event, reason: error instanceof Error ? error.message : String(error) });
 	}
 }
+
+const lastTold = new Map<string, number>();
+
+/**
+ * True the first time for `key`, then false for a minute. Someone hammering a rate limit must not
+ * become a flood of events. Kept in memory, so it's per running copy of the Worker.
+ */
+export function firstThisMinute(key: string, now = Date.now()): boolean {
+	if (now - (lastTold.get(key) ?? 0) < 60_000) return false;
+	if (lastTold.size >= 1000) lastTold.clear();
+	lastTold.set(key, now);
+	return true;
+}

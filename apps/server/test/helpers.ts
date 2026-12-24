@@ -88,13 +88,13 @@ export async function authorizeUrl(clientId: string, verifier: string): Promise<
 export const consentHandle = (html: string) => /name="handle" value="([^"]+)"/.exec(html)?.[1] ?? '';
 
 /** Runs the whole connect flow for a signed-in user and returns an MCP access token. */
-export async function connect(jar: Jar): Promise<string> {
-	return (await connectTokens(jar)).access_token;
+export async function connect(jar: Jar, app?: string): Promise<string> {
+	return (await connectTokens(jar, app)).access_token;
 }
 
 /** The connect flow's whole token response, and the client it registered. */
-export async function connectTokens(jar: Jar): Promise<{ access_token: string; refresh_token: string; expires_in: number; clientId: string }> {
-	const clientId = await registerClient();
+export async function connectTokens(jar: Jar, app?: string): Promise<{ access_token: string; refresh_token: string; expires_in: number; clientId: string }> {
+	const clientId = await registerClient(app);
 	const verifier = 'v'.repeat(50);
 	const consent = await jar.fetch(await authorizeUrl(clientId, verifier));
 	const handle = consentHandle(await consent.text());

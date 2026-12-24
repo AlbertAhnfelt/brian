@@ -1,10 +1,95 @@
-import { newAnalyticsId, POSTHOG_HOST } from '@brian/shared';
+import { capture, firstThisMinute, newAnalyticsId, POSTHOG_HOST, type EventFields, type EventName, type Who } from '@brian/shared';
+import { waitUntil } from 'cloudflare:workers';
 import { log, reason } from './log';
 
 /**
  * The server's side of usage events (packages/shared/src/analytics.ts has the events themselves):
- * the switch on /account, and deleting people from PostHog.
+ * sending them after the response, the ones that happen once, the switch on /account, and deleting
+ * people from PostHog.
  */
+
+/** The settings this code needs: callers pass the Worker's env. */
+type Config = Pick<Env, 'DB' | 'BASE_URL' | 'POSTHOG_KEY' | 'POSTHOG_HOST'>;
+
+/** Sends an event about `who`, without anyone waiting for it. */
+export function track<E extends EventName>(env: Config, who: Who, event: E, fields: EventFields<E>): void {
+	waitUntil(capture(env, env.BASE_URL, who, event, fields));
+}
+
+/** What usage events need to know about a user. */
+export interface Usage {
+	analyticsId: string | null;
+	createdAt: number;
+	/** 1 once an agent has saved a page. */
+	agentPageSaved: number;
+	/** 1 once Obsidian has synced. */
+	obsidianSynced: number;
+	/** The last day (YYYY-MM-DD) `obsidian_active` was sent. */
+	obsidianActiveOn: string | null;
+}
+
+/** For the SELECT that loads the user anyway, so that usage events cost no extra query. */
+export const USAGE_COLUMNS =
+	'analytics_id AS analyticsId, created_at AS createdAt, agent_page_saved AS agentPageSaved, obsidian_synced AS obsidianSynced, obsidian_active_on AS obsidianActiveOn';
+
+/** For a user that no longer exists: nothing is sent. */
+export const NO_USAGE: Usage = { analyticsId: null, createdAt: 0, agentPageSaved: 1, obsidianSynced: 1, obsidianActiveOn: null };
+
+export async function usageOf(db: D1Database, userId: string): Promise<Usage> {
+	return (await db.prepare(`SELECT ${USAGE_COLUMNS} FROM users WHERE id = ?`).bind(userId).first<Usage>()) ?? NO_USAGE;
+}
+
+/** Runs work for usage events after the response. A failure is only logged. */
+export function later(work: () => Promise<void>): void {
+	waitUntil(work().catch((error) => log('warn', 'analytics.failed', { reason: reason(error) })));
+}
+
+/** Sends an event when only the user's ID is at hand: looks the rest up, after the response. */
+export function trackUser<E extends EventName>(env: Config, userId: string, event: E, fields: EventFields<E>): void {
+	if (!env.POSTHOG_KEY) return;
+	later(async () => capture(env, env.BASE_URL, await usageOf(env.DB, userId), event, fields));
+}
+
+/** Someone was told "too many requests". `who` is only looked up when the event is sent. */
+export function limitHit(env: Config, limit: EventFields<'limit_hit'>['limit'], app: string | undefined, who: () => Promise<Who>, key = ''): void {
+	if (!env.POSTHOG_KEY || !firstThisMinute(`${limit} ${key}`)) return;
+	later(async () => capture(env, env.BASE_URL, await who(), 'limit_hit', { app, limit }));
+}
+
+const HOUR = 3600;
+export const hoursSince = (seconds: number) => (Date.now() / 1000 - seconds) / HOUR;
+export const daysSince = (seconds: number) => hoursSince(seconds) / 24;
+
+/**
+ * An agent saved a page: the first time is an event. Marking the user decides who sends it, so two
+ * calls at once send it once. Users are marked whether or not events are sent about them, so that
+ * nothing counts as a first later on, when they turn events on.
+ */
+export function agentSavedPage(env: Config, userId: string, usage: Usage, app: string): void {
+	if (usage.agentPageSaved) return;
+	later(async () => {
+		const marked = await env.DB.prepare('UPDATE users SET agent_page_saved = 1 WHERE id = ? AND agent_page_saved = 0').bind(userId).run();
+		if (marked.meta.changes) await capture(env, env.BASE_URL, usage, 'first_agent_page_saved', { app, hours_since_sign_up: hoursSince(usage.createdAt) });
+	});
+}
+
+/** The Obsidian plugin asked to sync: an event the first time, and one a day. Marked as above. */
+export function obsidianSynced(env: Config, userId: string, usage: Usage): void {
+	const app = 'Obsidian';
+	if (!usage.obsidianSynced) {
+		later(async () => {
+			const marked = await env.DB.prepare('UPDATE users SET obsidian_synced = 1 WHERE id = ? AND obsidian_synced = 0').bind(userId).run();
+			if (marked.meta.changes) await capture(env, env.BASE_URL, usage, 'first_obsidian_sync', { app });
+		});
+	}
+	const today = new Date().toISOString().slice(0, 10);
+	// The day is only kept for the event, so not for users who turned events off.
+	if (!env.POSTHOG_KEY || !usage.analyticsId || usage.obsidianActiveOn === today) return;
+	later(async () => {
+		const marked = await env.DB.prepare('UPDATE users SET obsidian_active_on = ?1 WHERE id = ?2 AND obsidian_active_on IS NOT ?1').bind(today, userId).run();
+		if (marked.meta.changes) await capture(env, env.BASE_URL, usage, 'obsidian_active', { app });
+	});
+}
 
 /** Whether usage events are sent about this user (the switch on /account). */
 export async function analyticsOn(db: D1Database, userId: string): Promise<boolean> {

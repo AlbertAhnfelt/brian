@@ -269,6 +269,12 @@ export async function setVisibility(db: D1Database, userId: string, brianId: str
 	return done;
 }
 
+/** How an invitation went out and the role it gives, for usage events. */
+export interface InviteKind {
+	by: 'username' | 'email';
+	role: 'editor' | 'viewer';
+}
+
 const isMemberRole = (role: string): role is 'editor' | 'viewer' => role === 'editor' || role === 'viewer';
 
 /**
@@ -396,17 +402,18 @@ export async function invitesOf(db: D1Database, userId: string): Promise<Invite[
 }
 
 /** The invited user says yes: they become a member with the role they were invited as. */
-export async function acceptInvite(env: Bindings, userId: string, brianId: string, source = WEBSITE): Promise<Outcome<BrianSummary>> {
+export async function acceptInvite(env: Bindings, userId: string, brianId: string, source = WEBSITE): Promise<Outcome<BrianSummary & { invite: InviteKind }>> {
 	const db = env.DB;
 	await claimEmailInvites(db, userId);
 	const pending = await db
 		.prepare(
-			`SELECT brians.id, brians.name, invites.role FROM invites JOIN brians ON brians.id = invites.brian_id
+			`SELECT brians.id, brians.name, invites.role, invites.email FROM invites JOIN brians ON brians.id = invites.brian_id
 			 WHERE invites.user_id = ? AND invites.brian_id = ?`
 		)
 		.bind(userId, brianId)
-		.first<{ id: string; name: string; role: 'editor' | 'viewer' }>();
+		.first<{ id: string; name: string; role: 'editor' | 'viewer'; email: string | null }>();
 	if (!pending) return no('This invitation is no longer open.');
+	const invite: InviteKind = { by: pending.email ? 'email' : 'username', role: pending.role };
 	const existing = await membership(db, userId, brianId);
 	if (existing) {
 		// Joined meanwhile (a public brian, as a viewer): the invitation's role applies.
@@ -416,21 +423,23 @@ export async function acceptInvite(env: Bindings, userId: string, brianId: strin
 		}
 		await db.prepare('DELETE FROM invites WHERE brian_id = ? AND user_id = ?').bind(brianId, userId).run();
 		await log(db, brianId, userId, source, 'brian.accept', { role: pending.role, from: existing.role });
-		return ok((await membership(db, userId, brianId))!);
+		return ok({ ...(await membership(db, userId, brianId))!, invite });
 	}
 	const joined = await insertMember(env, pending, userId, pending.role);
 	if (!joined.ok) return joined;
 	await db.prepare('DELETE FROM invites WHERE brian_id = ? AND user_id = ?').bind(brianId, userId).run();
 	await log(db, brianId, userId, source, 'brian.accept', { role: pending.role });
 	await notify(env, userId);
-	return ok((await membership(db, userId, brianId))!);
+	return ok({ ...(await membership(db, userId, brianId))!, invite });
 }
 
-/** The invited user says no. The owner isn't told beyond the invitation disappearing. */
-export async function declineInvite(env: Bindings, userId: string, brianId: string): Promise<Outcome> {
+/** The invited user says no. The owner isn't told beyond the invitation disappearing. Returns the invitation, if there was one. */
+export async function declineInvite(env: Bindings, userId: string, brianId: string): Promise<Outcome<InviteKind | null>> {
 	await claimEmailInvites(env.DB, userId);
-	await env.DB.prepare('DELETE FROM invites WHERE brian_id = ? AND user_id = ?').bind(brianId, userId).run();
-	return done;
+	const declined = await env.DB.prepare('DELETE FROM invites WHERE brian_id = ? AND user_id = ? RETURNING role, email')
+		.bind(brianId, userId)
+		.first<{ role: 'editor' | 'viewer'; email: string | null }>();
+	return ok(declined && { by: declined.email ? 'email' : 'username', role: declined.role });
 }
 
 export async function setRole(env: Bindings, userId: string, brianId: string, username: string, role: string, source = WEBSITE): Promise<Outcome> {
@@ -469,19 +478,19 @@ export async function removeMember(env: Bindings, userId: string, brianId: strin
 	return done;
 }
 
-/** "Sync to this brian": anyone can join a public brian, as a viewer. */
-export async function join(env: Bindings, userId: string, brianId: string, source = WEBSITE): Promise<Outcome<BrianSummary>> {
+/** "Sync to this brian": anyone can join a public brian, as a viewer. `joined`: false for someone who was a member already. */
+export async function join(env: Bindings, userId: string, brianId: string, source = WEBSITE): Promise<Outcome<BrianSummary & { joined: boolean }>> {
 	const brian = await env.DB.prepare(`SELECT id, name FROM brians WHERE id = ? AND visibility = 'public' AND deleted_at IS NULL`)
 		.bind(brianId)
 		.first<{ id: string; name: string }>();
 	if (!brian) return no(NOT_FOUND);
 	const existing = await membership(env.DB, userId, brianId);
-	if (existing) return ok(existing);
+	if (existing) return ok({ ...existing, joined: false });
 	const joined = await insertMember(env, brian, userId, 'viewer');
 	if (!joined.ok) return joined;
 	await log(env.DB, brianId, userId, source, 'brian.join', { role: 'viewer' });
 	await notify(env, userId);
-	return ok({ ...brian, visibility: 'public', role: 'viewer', mount: joined.value });
+	return ok({ ...brian, visibility: 'public', role: 'viewer', mount: joined.value, joined: true });
 }
 
 /** Members leave. The owner can't: they delete the brian instead. */
@@ -605,11 +614,12 @@ const now = () => Math.floor(Date.now() / 1000);
 /**
  * Moves the brian to the trash, for every member, for LIMITS.trashDays. Owner only. Its pages stay
  * in its Vault and its members are remembered (freeing their folder names meanwhile); open
- * invitations are dropped. The daily purge erases it once the time is up.
+ * invitations are dropped. The daily purge erases it once the time is up. Returns it as it was.
  */
-export async function deleteBrian(env: Bindings, userId: string, brianId: string, source = WEBSITE): Promise<Outcome> {
+export async function deleteBrian(env: Bindings, userId: string, brianId: string, source = WEBSITE): Promise<Outcome<BrianSummary>> {
 	const db = env.DB;
-	if (!(await owned(db, userId, brianId))) return no(NOT_FOUND);
+	const mine = await owned(db, userId, brianId);
+	if (!mine) return no(NOT_FOUND);
 	const members = (await db.prepare('SELECT user_id FROM members WHERE brian_id = ?').bind(brianId).all<{ user_id: string }>()).results;
 	await db.batch([
 		db.prepare('DELETE FROM deleted_members WHERE brian_id = ?').bind(brianId),
@@ -621,7 +631,7 @@ export async function deleteBrian(env: Bindings, userId: string, brianId: string
 	]);
 	await log(db, brianId, userId, source, 'brian.delete');
 	for (const member of members) await kick(env, brianId, member.user_id);
-	return done;
+	return ok(mine);
 }
 
 /** The brians this user deleted (as their owner) that are still in the trash, newest first. */

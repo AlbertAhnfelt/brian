@@ -178,6 +178,13 @@ function parseKey(key: string): PageKey | BrianKey | null {
 	return null;
 }
 
+/** What kind of change an entry (by its `key`) was, for usage events. */
+export async function changeOf(db: D1Database, key: string): Promise<string | null> {
+	const ref = parseKey(key);
+	if (ref?.k === 'b') return db.prepare('SELECT action FROM activity WHERE id = ?').bind(ref.id).first<string>('action');
+	return ref?.a ?? null;
+}
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
