@@ -51,12 +51,12 @@
 			</nav>
 		{:else}
 			<nav class="public" aria-label="Brian">
-				<a class="chip" href={README}>How it works</a>
-				<a class="chip github" href={GITHUB}>GitHub</a>
+				<a class="chip" href={README} data-count="header_how_it_works">How it works</a>
+				<a class="chip github" href={GITHUB} data-count="header_github">GitHub</a>
 				{#if data.user}
 					<a class="chip solid" href="/notes">My brian</a>
 				{:else}
-					<a class="chip solid" href="/login">Sign in</a>
+					<a class="chip solid" href="/login" data-count="header_sign_in">Sign in</a>
 				{/if}
 			</nav>
 		{/if}

@@ -18,9 +18,9 @@
 				{#if signedIn}
 					<a class="cta" href="/notes">Open your Brian <span aria-hidden="true">→</span></a>
 				{:else}
-					<a class="cta" href="/login">Get your Brian <span aria-hidden="true">→</span></a>
+					<a class="cta" href="/login" data-count="front_get_brian">Get your Brian <span aria-hidden="true">→</span></a>
 				{/if}
-				<a class="chip" href={README}>How it works</a>
+				<a class="chip" href={README} data-count="front_how_it_works">How it works</a>
 			</div>
 		</div>
 	</section>

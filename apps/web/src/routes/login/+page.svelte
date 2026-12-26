@@ -17,7 +17,7 @@
 
 		<div class="providers">
 			{#each data.providers as provider (provider.id)}
-				<a href="/login/{provider.id}?next={encodeURIComponent(data.next)}" class="button" data-sveltekit-reload>
+				<a href="/login/{provider.id}?next={encodeURIComponent(data.next)}" class="button" data-count="login_{provider.id}" data-sveltekit-reload>
 					Continue with {provider.label}
 					<span aria-hidden="true">→</span>
 				</a>

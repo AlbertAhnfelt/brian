@@ -11,8 +11,8 @@
 	</p>
 	<p>More soon.</p>
 	<p class="links">
-		<a class="button" href="/start">Get started <span aria-hidden="true">→</span></a>
-		<a class="button ghost" href="https://github.com/AlbertAhnfelt/brian#readme">How it works</a>
+		<a class="button" href="/start" data-count="about_get_started">Get started <span aria-hidden="true">→</span></a>
+		<a class="button ghost" href="https://github.com/AlbertAhnfelt/brian#readme" data-count="about_how_it_works">How it works</a>
 	</p>
 </article>
 
