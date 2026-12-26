@@ -138,7 +138,9 @@ describe('page views', () => {
 		const cf = { country: 'SE', city: 'Uppsala', region: 'Uppsala County', postalCode: '75105' };
 		const [view] = await visit(null, '/?from=reddit&q=secret', { headers: { 'User-Agent': agent }, cf });
 		expect(view.properties).toMatchObject({ device, browser, country: 'SE', from: 'reddit' });
-		expect(JSON.stringify(sent.mock.calls)).not.toMatch(/Uppsala|75105|19[._]1|secret/);
+		expect(JSON.stringify(sent.mock.calls)).not.toMatch(/Uppsala|secret/);
+		// Only here: the time and the random IDs next to it can have these digits by chance.
+		expect(JSON.stringify(view.properties)).not.toMatch(/75105|19[._]1/);
 		sent.mockClear();
 		const [other] = await visit(null, '/?from=annlee', { cf: { country: 'Uppsala' } });
 		expect(other.properties).not.toHaveProperty('from');
