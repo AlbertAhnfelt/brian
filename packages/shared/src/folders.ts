@@ -30,8 +30,8 @@ export const LEGACY_FOLDER = 'brian';
 export const LAYOUT_HEADER = 'X-Brian-Layout';
 
 /**
- * Sent by Obsidian plugins from 0.2.5 on, for usage events: the plugin's version and the kind of
- * device, "0.2.5 phone". Nothing depends on it, so a server or plugin without it works the same.
+ * Sent by Obsidian plugins from 0.2.5 on, for usage events: the plugin's version, "0.2.5". Nothing
+ * depends on it, so a server or plugin without it works the same.
  */
 export const PLUGIN_HEADER = 'X-Brian-Plugin';
 

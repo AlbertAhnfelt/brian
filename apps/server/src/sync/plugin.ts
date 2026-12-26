@@ -1,4 +1,4 @@
-import { capture, captureAll, DEVICES, firstThisMinute, PLUGIN_HEADER, type Device, type EventFields, type UsageEvent, type Who } from '@brian/shared';
+import { capture, captureAll, firstThisMinute, PLUGIN_HEADER, type EventFields, type UsageEvent, type Who } from '@brian/shared';
 import { later, type Config, type Usage } from '../analytics';
 
 /** Usage events from the Obsidian plugin's side of things. */
@@ -6,31 +6,28 @@ import { later, type Config, type Usage } from '../analytics';
 /** What the plugin said about itself. `version` null: nothing, as versions up to 0.2.4 do. */
 export interface PluginInfo {
 	version: string | null;
-	device?: Device;
 }
 
-const INFO = /^(\d{1,3}\.\d{1,3}\.\d{1,3})(?: (\w+))?$/;
+const VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 
-/** Reads "0.2.5 phone", from the plugin's header or its ticket. Anything else counts as nothing said. */
+/** Reads "0.2.5", from the plugin's header or its ticket. Anything else counts as nothing said. */
 export function pluginInfo(said: string | null): PluginInfo {
-	const [, version, device] = INFO.exec(said ?? '') ?? [];
-	return { version: version ?? null, device: DEVICES.find((d) => d === device) };
+	return { version: said !== null && VERSION.test(said) ? said : null };
 }
 
 export const pluginOf = (request: Request) => pluginInfo(request.headers.get(PLUGIN_HEADER));
 
-/** The fields every Obsidian event has. */
-export const pluginFields = ({ version, device }: PluginInfo) => ({ plugin_version: version, device });
+/** The field every Obsidian event has. */
+export const pluginFields = ({ version }: PluginInfo) => ({ plugin_version: version });
 
 /**
  * A ticket carries what the plugin said to the brian's Durable Object, which knows how long the
- * connection lasts: "<brian>.<0.2.5-phone>.<secret>". Both ends read the name before the first dot
+ * connection lasts: "<brian>.<0.2.5>.<secret>". Both ends read the name before the first dot
  * and the secret after the last.
  */
-export const ticketFor = (brian: string, { version, device }: PluginInfo, secret: string) =>
-	version ? `${brian}.${version}${device ? `-${device}` : ''}.${secret}` : `${brian}.${secret}`;
+export const ticketFor = (brian: string, { version }: PluginInfo, secret: string) => (version ? `${brian}.${version}.${secret}` : `${brian}.${secret}`);
 
-export const ticketInfo = (ticket: string) => pluginInfo(ticket.split('.').slice(1, -1).join('.').replace('-', ' '));
+export const ticketInfo = (ticket: string) => pluginInfo(ticket.split('.').slice(1, -1).join('.'));
 
 /** Seven days, each with its comma: what `users.obsidian_days` keeps. */
 const DAYS_LENGTH = 7 * 11 - 1;

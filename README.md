@@ -35,7 +35,7 @@ Before you start:
 ### Disclosures
 
 - **Account required.** Syncing needs a free Brian account at [mybrian.dev](https://mybrian.dev), signed in with Google, GitHub or Apple.
-- **Network use.** The plugin sends the markdown notes in your vault to Brian's servers at mybrian.dev (hosted on Cloudflare), and receives changes from them, to sync your notes with your Brian, your other devices and your agents. Notes in a shared brian's folder also reach that brian's members. With each request to sync, it also says which version of the plugin it is and whether it runs on a phone, tablet or computer. Brian counts those in its [usage statistics](https://mybrian.dev/privacy#statistics), together with what its servers see of syncing (such as which days, roughly how many changes and for how long). You can turn that off on your account page. The plugin sends nothing else: no images, attachments, settings or other files.
+- **Network use.** The plugin sends the markdown notes in your vault to Brian's servers at mybrian.dev (hosted on Cloudflare), and receives changes from them, to sync your notes with your Brian, your other devices and your agents. Notes in a shared brian's folder also reach that brian's members. With each request to sync, it also says which version of the plugin it is. Brian counts that in its [usage statistics](https://mybrian.dev/privacy#statistics), together with what its servers see of syncing (such as which days, roughly how many changes and for how long). You can turn that off on your account page. The plugin sends nothing else: no images, attachments, settings or other files.
 - **Files.** It reads and writes markdown files in your vault only, never outside it. Deleted notes go to the trash you picked in Obsidian's settings.
 - **No payments or ads.**
 - **Open source.** All of Brian, the server included, is in this repository.
@@ -97,7 +97,7 @@ Brian sends events about how it's used to [PostHog](https://posthog.com) (EU clo
 - **Page views** are counted on the server. A click within the site only reaches it when the page has data to load, so every page has a `+page.server.ts`, and links don't load data when hovered (`app.html`). `isVisit` in `apps/web/src/lib/server/analytics.ts` tells a click from a page reloading its data after a form.
 - **Links we share** can end in `?from=reddit`: `CAMPAIGNS` has the values that are counted.
 - **Once a day**, `apps/server/src/daily.ts` sends the size of each user's Brian and the milestones they reached, from D1 alone: brians report their size there when they change.
-- **The plugin** sends its version and the kind of device in `X-Brian-Plugin` (`"0.2.5 phone"`). The server passes them on to the brian's Durable Object inside the sync ticket.
+- **The plugin** sends its version in `X-Brian-Plugin` (`0.2.5`). The server passes it on to the brian's Durable Object inside the sync ticket.
 - **Crashes** are sent as the kind of error, the part of Brian and the line in our built code. The message and stack are only in Cloudflare's logs and Issues.
 
 Visitors of the public pages who say yes to the question in `Recording.svelte` also get PostHog's script in their browser, which films `/`, `/about` and `/login` and counts a few things. `apps/web/src/lib/recording` holds that: `filter.ts` lists all it may send. Before a yes, after a no and for signed-in users, none of it is loaded.

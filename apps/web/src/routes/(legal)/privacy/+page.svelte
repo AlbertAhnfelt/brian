@@ -38,7 +38,7 @@
 <h2>The Obsidian plugin</h2>
 <p>
 	The plugin syncs the markdown notes in your vault with your Brian: no images, attachments or settings.
-	It also says which version it is, and whether it runs on a phone, tablet or computer. It keeps its sign-in and a copy of the sync state on your device. Notes in a
+	It also says which version it is. It keeps its sign-in and a copy of the sync state on your device. Notes in a
 	subbrian's folder go to that subbrian, so its members see them.
 </p>
 
@@ -54,7 +54,7 @@
 	<li><strong>Signing in:</strong> accounts created and whether an invitation was waiting, signing in and out, failed attempts, login providers added, usernames chosen or refused (not which ones), and setup steps marked as done.</li>
 	<li><strong>Connecting:</strong> which kind of app was approved, denied or disconnected ("Claude", "ChatGPT", "Obsidian", …), after how many days, and why connecting failed.</li>
 	<li><strong>Your agents:</strong> which tools they call, how long that takes and why it failed, how many words a search had and how much it found, whether a page was created or changed, its length and whether it's in your own notes, your agents' folder or a subbrian, when they start new work, and whether they write session logs, keep <code>BRIAN.md</code> up to date and use Brian as their memory.</li>
-	<li><strong>Obsidian:</strong> which days it synced and how many changes were made, how long it was connected and on how many devices, why syncing was refused, the plugin's version, and whether it's a phone, tablet or computer.</li>
+	<li><strong>Obsidian:</strong> which days it synced and how many changes were made, how long it was connected and on how many devices, why syncing was refused, and the plugin's version.</li>
 	<li><strong>Sharing:</strong> what is done with subbrians, members, invitations and friends: for example that a subbrian was created, renamed or made public, or that someone was invited by email as a viewer. Also that a member changed a page in someone else's subbrian. Not which subbrians, or who.</li>
 	<li><strong>How much you have:</strong> once a day, how many pages, megabytes, subbrians, friends and connected apps, and the first time you reach a milestone such as 100 pages.</li>
 	<li><strong>The website:</strong> whether a search found anything, exports, limits reached, changes undone, and whether agents may manage subbrians.</li>
@@ -93,7 +93,7 @@
 	<li><strong>Clicks in the setup guide</strong> once you're signed in: which app's steps you open and which texts you copy, not what they say. These are counted on our servers, and not tied to you.</li>
 </ul>
 <p>
-	<strong>Who gets it:</strong> <strong>PostHog</strong>, which keeps it for us in the EU. Your browser sends the film and
+	<strong>Who gets it:</strong> <strong>PostHog</strong>, which keeps it for us in the EU: the film for 30 days, the counts for a year. Your browser sends the film and
 	the counts to PostHog directly, so PostHog sees your IP address, as any website you visit does. We never link them to your account,
 	and they don't include your email address, your username or the website you came from.
 </p>
@@ -115,7 +115,11 @@
 
 <h2>Who else is involved</h2>
 <ul>
-	<li><strong>Cloudflare</strong> hosts Brian and stores its data.</li>
+	<li>
+		<strong>Cloudflare</strong> hosts Brian and stores its data. For visitors outside the EU, it also adds a small script to
+		our pages that measures how fast they load. It sends the address of the page and of the one before it,
+		and stores nothing in your browser.
+	</li>
 	<li><strong>PostHog</strong> stores our <a href="#statistics">usage statistics</a>, and <a href="#recording">recorded visits</a> if you said yes, in the EU.</li>
 	<li><strong>Google, GitHub and Apple</strong> handle signing in. They tell us your email and name, and nothing about your notes.</li>
 	<li>

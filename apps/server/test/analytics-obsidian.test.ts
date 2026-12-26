@@ -11,10 +11,10 @@ import { fakePostHog } from './posthog';
 import { arrived, common, person, settled, sync, value } from './usage';
 
 const account = exports.Account;
-const phone = { 'X-Brian-Plugin': '0.2.5 phone' };
-const obsidian = { ...common, app: 'Obsidian', plugin_version: '0.2.5', device: 'phone' };
+const plugin = { 'X-Brian-Plugin': '0.2.5' };
+const obsidian = { ...common, app: 'Obsidian', plugin_version: '0.2.5' };
 
-async function open(token: string, headers: Record<string, string> = phone, brian: string | null = null) {
+async function open(token: string, headers: Record<string, string> = plugin, brian: string | null = null) {
 	const session = (await (await sync(token, headers)).json()) as SyncSession;
 	return Device.open(session.brians.find((b) => b.id === brian)!.ticket);
 }
@@ -27,15 +27,13 @@ async function createPage(device: Device, path: string, text: string) {
 }
 
 describe('what the plugin says about itself', () => {
-	it('is a version and a kind of device, and nothing else', () => {
-		expect(pluginInfo('0.2.5 phone')).toEqual({ version: '0.2.5', device: 'phone' });
-		expect(pluginInfo('0.2.5')).toEqual({ version: '0.2.5', device: undefined });
-		expect(pluginInfo('0.2.5 fridge')).toEqual({ version: '0.2.5', device: undefined });
-		for (const said of [null, '', 'phone', '0.2', '0.2.5-beta', "0.2.5 Ann's phone", '0.2.5 phone 1', 'x 0.2.5 phone']) expect(pluginInfo(said)).toEqual({ version: null, device: undefined });
+	it('is a version, and nothing else', () => {
+		expect(pluginInfo('0.2.5')).toEqual({ version: '0.2.5' });
+		for (const said of [null, '', 'phone', '0.2', '0.2.5-beta', '0.2.5 phone', "Ann's 0.2.5", '0.2.5\n']) expect(pluginInfo(said)).toEqual({ version: null });
 	});
 
 	it('travels in the ticket, where code from before it finds the same name and secret', () => {
-		for (const said of ['0.2.5 phone', '0.2.5', null]) {
+		for (const said of ['0.2.5', null]) {
 			const ticket = ticketFor('b_1', pluginInfo(said), 'secret');
 			expect(ticketInfo(ticket)).toEqual(pluginInfo(said));
 			expect(ticket.slice(0, ticket.indexOf('.'))).toBe('b_1');
@@ -46,7 +44,7 @@ describe('what the plugin says about itself', () => {
 	it('is on the events, or "0.2.4 or older" when nothing was said', async () => {
 		const [ann, bo] = [await person('ann', 'Obsidian'), await person('bo', 'Obsidian')];
 		const posthog = fakePostHog();
-		await sync(ann.token, phone);
+		await sync(ann.token, plugin);
 		await sync(bo.token);
 		await arrived(posthog, 'obsidian_active', 2);
 		const active = (user: typeof ann) => posthog.events('obsidian_active').find((e) => e.distinct_id === user.user.analyticsId).properties;
@@ -60,7 +58,7 @@ describe('changes made in Obsidian', () => {
 		const ann = await person('ann', 'Obsidian');
 		const acme = value(await account.createBrian(ann.user.id, 'acme', 'private')) as BrianSummary;
 		const posthog = fakePostHog();
-		const [own, shared] = [await open(ann.token), await open(ann.token, phone, acme.id)];
+		const [own, shared] = [await open(ann.token), await open(ann.token, plugin, acme.id)];
 		for (let i = 0; i < 9; i++) await createPage(own, `p${i}.md`, 'x');
 		await createPage(shared, 'a.md', 'x');
 		await settled(posthog);
@@ -71,7 +69,7 @@ describe('changes made in Obsidian', () => {
 		const day = new Date(yesterday).toISOString().slice(0, 10);
 		await env.DB.prepare('UPDATE users SET obsidian_active_on = ?1, obsidian_days = ?1 WHERE id = ?2').bind(day, ann.user.id).run();
 		for (const name of [ann.user.id, acme.id]) await runInDurableObject(env.VAULT.getByName(name), (_v, state) => void state.storage.sql.exec('UPDATE history SET at = ?', yesterday));
-		await Promise.all([sync(ann.token, phone), sync(ann.token, phone)]);
+		await Promise.all([sync(ann.token, plugin), sync(ann.token, plugin)]);
 		await settled(posthog);
 		expect(posthog.events('obsidian_edited').map((e) => e.properties)).toEqual([{ ...obsidian, changes: '10-49' }]);
 		const days = await env.DB.prepare('SELECT obsidian_days AS days FROM users WHERE id = ?').bind(ann.user.id).first<string>('days');
@@ -84,7 +82,7 @@ describe('a connection', () => {
 		const ann = await person('ann', 'Obsidian');
 		const acme = value(await account.createBrian(ann.user.id, 'acme', 'private')) as BrianSummary;
 		const posthog = fakePostHog();
-		const [one, two, shared] = [await open(ann.token), await open(ann.token), await open(ann.token, phone, acme.id)];
+		const [one, two, shared] = [await open(ann.token), await open(ann.token), await open(ann.token, plugin, acme.id)];
 		await runInDurableObject(env.VAULT.getByName(ann.user.id), (_vault, state) => {
 			for (const ws of state.getWebSockets()) ws.serializeAttachment({ ...ws.deserializeAttachment(), openedAt: Date.now() - 20 * 60_000 });
 		});
@@ -125,10 +123,10 @@ describe('sync that was refused', () => {
 		const [ann, bo] = [await person('ann'), await person('bo', 'Obsidian')];
 		const acme = value(await account.createBrian(ann.user.id, 'acme', 'private')) as BrianSummary;
 		value(await addMember(ann.user.id, acme.id, bo.username, 'viewer'));
-		const [own, shared] = [await open(bo.token), await open(bo.token, phone, acme.id)];
+		const [own, shared] = [await open(bo.token), await open(bo.token, plugin, acme.id)];
 		const posthog = fakePostHog();
-		for (let i = 0; i < 2; i++) await sync(bo.token, { ...phone, 'X-Brian-Layout': '' });
-		await call(`/sync/socket?ticket=${bo.user.id}.0.2.5-phone.expired`, { headers: { Upgrade: 'websocket' } });
+		for (let i = 0; i < 2; i++) await sync(bo.token, { ...plugin, 'X-Brian-Layout': '' });
+		await call(`/sync/socket?ticket=${bo.user.id}.0.2.5.expired`, { headers: { Upgrade: 'websocket' } });
 		expect((await createPage(shared, 'secret.md', 'x')).reply.header).toMatchObject({ code: 'read-only' });
 		expect((await createPage(own, 'secret/', 'x')).reply.header).toMatchObject({ code: 'refused' });
 		await own.request({ t: 'create', id: 'nope', path: 'secret.md' });
