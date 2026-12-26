@@ -100,6 +100,8 @@ Brian sends events about how it's used to [PostHog](https://posthog.com) (EU clo
 - **The plugin** sends its version and the kind of device in `X-Brian-Plugin` (`"0.2.5 phone"`). The server passes them on to the brian's Durable Object inside the sync ticket.
 - **Crashes** are sent as the kind of error, the part of Brian and the line in our built code. The message and stack are only in Cloudflare's logs and Issues.
 
+Visitors of the public pages who say yes to the question in `Recording.svelte` also get PostHog's script in their browser, which films `/`, `/about` and `/login` and counts a few things. `apps/web/src/lib/recording` holds that: `filter.ts` lists all it may send. Before a yes, after a no and for signed-in users, none of it is loaded.
+
 ### Local development
 
 Needs Node and pnpm (the version is pinned in `package.json`).

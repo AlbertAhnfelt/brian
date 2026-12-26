@@ -14,6 +14,7 @@ vi.mock('cloudflare:workers', () => ({ env, waitUntil: (promise: Promise<unknown
 const { handle, handleError } = await import('../../hooks.server.ts');
 const { browserOf, deviceOf } = await import('./visitor.ts');
 const { POST: step } = await import('../../routes/start/step/+server.ts');
+const { POST: click } = await import('../../routes/start/click/+server.ts');
 
 const sent = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}'));
 vi.stubGlobal('fetch', sent);
@@ -137,7 +138,9 @@ describe('page views', () => {
 		const cf = { country: 'SE', city: 'Uppsala', region: 'Uppsala County', postalCode: '75105' };
 		const [view] = await visit(null, '/?from=reddit&q=secret', { headers: { 'User-Agent': agent }, cf });
 		expect(view.properties).toMatchObject({ device, browser, country: 'SE', from: 'reddit' });
-		expect(JSON.stringify(sent.mock.calls)).not.toMatch(/Uppsala|75105|19[._]1|secret/);
+		expect(JSON.stringify(sent.mock.calls)).not.toMatch(/Uppsala|secret/);
+		// Only here: the time and the random IDs next to it can have these digits by chance.
+		expect(JSON.stringify(view.properties)).not.toMatch(/75105|19[._]1/);
 		sent.mockClear();
 		const [other] = await visit(null, '/?from=annlee', { cf: { country: 'Uppsala' } });
 		expect(other.properties).not.toHaveProperty('from');
@@ -276,6 +279,19 @@ describe('the setup guide', () => {
 		sent.mockClear();
 		const [unknown] = await tick(user, 'my secret');
 		expect(unknown.properties).not.toHaveProperty('step');
+	});
+
+	it('sends a click without a person, if it is a button we know', async () => {
+		const press = (user: User | null, button: string) => click(eventFor('/start/click', { method: 'POST', body: new URLSearchParams({ button }) }, user));
+		const user = ann();
+		await press(user, 'copy_address');
+		await press(user, 'my secret');
+		await press(null, 'copy_address');
+		await press({ ...ann(), analyticsId: null }, 'copy_address');
+		const [event, ...more] = await events();
+		expect(more).toEqual([]);
+		expect(event).toMatchObject({ event: 'setup_button_clicked', properties: { button: 'copy_address', $process_person_profile: false } });
+		expect(event.distinct_id).not.toBe(user.analyticsId);
 	});
 
 	it('sends nothing for someone who turned usage events off, or is signed out', async () => {

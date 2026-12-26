@@ -105,6 +105,8 @@ export const ENDPOINTS = [
 	'/login/[provider]',
 	'/login/[provider]/callback',
 	'/logout',
+	'/signed-in',
+	'/start/click',
 	'/start/step'
 ] as const;
 
@@ -181,6 +183,21 @@ const CHANGES = [
 export const SETUP_STEPS = ['obsidian', 'agents', 'try', 'headstart', 'share'] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 
+/** What someone can press in the setup guide: which app's steps they opened, and what they copied (never the text). */
+export const SETUP_BUTTONS = [
+	'tab_claude',
+	'tab_code',
+	'tab_chatgpt',
+	'tab_other',
+	'copy_plugin',
+	'copy_address',
+	'copy_command',
+	'copy_try_prompt',
+	'copy_memory_prompt',
+	'copy_export_prompt'
+] as const;
+export type SetupButton = (typeof SETUP_BUTTONS)[number];
+
 /** Links we share end in ?from=<one of these>. Anything else there is dropped. */
 export const CAMPAIGNS = ['reddit', 'x', 'linkedin', 'github', 'obsidian', 'producthunt', 'hackernews', 'youtube', 'newsletter', 'friend'] as const;
 
@@ -226,6 +243,7 @@ export const EVENTS = {
 	username_chosen: {},
 	username_refused: { reason: oneOf('taken', 'not_allowed') },
 	setup_step_done: { step: oneOf(...SETUP_STEPS) },
+	setup_button_clicked: { button: oneOf(...SETUP_BUTTONS) },
 	// Connecting
 	app_approval_shown: {},
 	app_approved: {},
@@ -311,7 +329,7 @@ export type EventFields<E extends EventName> = { app: string | null | undefined 
 export type UsageEvent = { [E in EventName]: [E, EventFields<E>] }[EventName];
 
 /**
- * Never tied to a person, whoever did it: visits and sign-ins by choice, trouble because it isn't
+ * Never tied to a person, whoever did it: visits, sign-ins and clicks in the setup guide by choice, trouble because it isn't
  * about who had it, and a deleted account because the person is being deleted too.
  */
 export const ANONYMOUS: ReadonlySet<EventName> = new Set<EventName>([
@@ -320,6 +338,7 @@ export const ANONYMOUS: ReadonlySet<EventName> = new Set<EventName>([
 	'public_subbrian_read',
 	'sign_in_started',
 	'sign_in_failed',
+	'setup_button_clicked',
 	'app_connection_failed',
 	'account_deleted',
 	'$exception',

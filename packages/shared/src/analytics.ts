@@ -28,7 +28,7 @@ export type Who = { analyticsId: string | null } | null;
 export const newAnalyticsId = () => `a_${crypto.randomUUID().replaceAll('-', '')}`;
 const ANALYTICS_ID = /^a_[0-9a-f]{32}$/;
 
-const environment = (origin: string) => (origin === 'https://mybrian.dev' ? 'prod' : origin === 'https://dev.mybrian.dev' ? 'dev' : 'local');
+export const environment = (origin: string) => (origin === 'https://mybrian.dev' ? 'prod' : origin === 'https://dev.mybrian.dev' ? 'dev' : 'local');
 
 /** The event as PostHog gets it, or null when nothing may be sent. */
 export function buildEvent<E extends EventName>(origin: string, who: Who, event: E, fields: EventFields<E>) {
