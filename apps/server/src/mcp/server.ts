@@ -1,9 +1,9 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { getMcpAuthContext } from 'agents/mcp/server';
 import { env } from 'cloudflare:workers';
-import { appRecorded, formatBytes, LEGACY_FOLDER, LIMITS, setupNote, SUBBRIANS_DIR, subbrianDir, type ActivityEntry, type BrianSummary, type Outcome, type Tool } from '@brian/shared';
+import { appDeclined, appRecorded, captureAll, failureOf, formatBytes, LEGACY_FOLDER, LIMITS, setupNote, SUBBRIANS_DIR, subbrianDir, type ActivityEntry, type BrianSummary, type Failure, type Outcome, type Tool, type UsageEvent } from '@brian/shared';
 import { z } from 'zod';
-import { agentSavedPage, track } from '../analytics';
+import { agentSavedPage, crashed, later, SLOW_MS } from '../analytics';
 import { activityOf } from '../brian/activity';
 import * as friends from '../brian/friends';
 import * as members from '../brian/members';
@@ -11,6 +11,8 @@ import { Brian, instructions } from '../brian/router';
 import { log } from '../log';
 import { nudgeNote, recordCall, type CallKind } from './capture';
 import { readLines } from '../vault/lines';
+import { VaultError } from '../vault/paths';
+import type { Page } from '../vault/vault';
 import type { Props } from '../props';
 
 /** How a subbrian is named in tool output: "subbrian "acme", you're a viewer". */
@@ -23,15 +25,17 @@ const WRITES = new Set(['write_page', 'edit_page', 'append_page', 'move_page']);
 const SAVES = new Set(['write_page', 'edit_page', 'append_page']);
 
 type Result = { content: { type: 'text'; text: string; annotations?: { audience?: ('user' | 'assistant')[]; priority?: number } }[]; isError?: boolean };
+/** What a tool's handler returns: `error` is what went wrong, for our logs and usage events only. */
+type Handled = Result & { error?: unknown };
 
 const text = (value: string): Result => ({ content: [{ type: 'text', text: value }] });
 
 /** Runs a vault call; any failure becomes a tool error the agent can read and act on. */
-async function run(fn: () => Promise<string>): Promise<Result> {
+async function run(fn: () => Promise<string>): Promise<Handled> {
 	try {
 		return text(await fn());
 	} catch (error) {
-		return { ...text(error instanceof Error ? error.message : String(error)), isError: true };
+		return { ...text(error instanceof Error ? error.message : String(error)), isError: true, error };
 	}
 }
 
@@ -50,6 +54,8 @@ export async function createServer(): Promise<McpServer> {
 	const brianMd = vault.username ? await vault.read(`${SUBBRIANS_DIR}BRIAN.md`).then((p) => p.content, () => null) : null;
 	const setup = vault.username && !appRecorded(brianMd, app) ? setupNote(vault.username, app, new Date().toISOString().slice(0, 10)) : null;
 	const server = new McpServer({ name: 'brian', version: '0.0.1' }, { instructions: `${instructions(vault, env.BASE_URL)}${setup ? `\n\n${setup}` : ''}` });
+	/** What the call being handled did, sent to PostHog in one request once it's done. */
+	const events: UsageEvent[] = [];
 	const logs = vault.username ? subbrianDir(`${vault.username}/log`) : null;
 
 	/**
@@ -58,37 +64,60 @@ export async function createServer(): Promise<McpServer> {
 	 * the agent ride along as their own blocks, marked for the assistant (to act on, not to show):
 	 * the setup note while it's pending, otherwise a nudge when the app hasn't logged in a while.
 	 */
-	const tool = ((name: Tool, config: unknown, handler: (...args: unknown[]) => Promise<Result>) =>
+	const tool = ((name: Tool, config: unknown, handler: (...args: unknown[]) => Promise<Handled>) =>
 		server.registerTool(name, config as never, (async (...args: unknown[]) => {
 			const started = Date.now();
-			const result = await handler(...args);
+			const { error, ...result } = await handler(...args);
 			const fields = { userId: props.userId, client: app, tool: name, ok: !result.isError, ms: Date.now() - started, setup: setup ? 'pending' : 'done' };
 			log(result.isError ? 'warn' : 'info', 'mcp.tool', result.isError ? { ...fields, error: result.content[0]?.text.slice(0, 300) } : fields);
+			const code: Failure | undefined = result.isError ? (failureOf(error) ?? 'other') : undefined;
+			if (code === 'other') {
+				// Nobody expected this one: as an error, so that Cloudflare's Issues has it.
+				log('error', 'mcp.tool.crashed', { tool: name, client: app, stack: error instanceof Error ? error.stack : String(error) });
+				crashed(env, name, error, app, async () => vault.usage);
+			}
 			const kind = result.isError ? 'call' : captureKind(name, args[0]);
 			if (kind === 'log') log('info', 'session_log.written', { userId: props.userId, client: app, tool: name, path: pathOf(args[0]) });
 			if (kind === 'brian_md') log('info', 'capture.brian_md', { userId: props.userId, client: app, tool: name });
-			track(env, vault.usage, '$mcp_tool_call', {
+			events.push(['$mcp_tool_call', {
 				app,
 				$mcp_tool_name: name,
 				$mcp_resource_name: name,
 				$mcp_is_error: !fields.ok,
 				$mcp_duration_ms: fields.ms,
-				$mcp_client_name: app
-			});
-			if (kind === 'log') track(env, vault.usage, 'session_log_written', { app });
-			if (fields.ok && SAVES.has(name)) agentSavedPage(env, props.userId, vault.usage, app);
+				$mcp_client_name: app,
+				error_code: code
+			}]);
+			if (fields.ms >= SLOW_MS) events.push(['slow_request', { app, part: name, milliseconds: fields.ms }]);
+			if (kind === 'log') events.push(['session_log_written', { app }]);
+			if (kind === 'brian_md') events.push(['about_me_updated', { app }]);
 			const notes: string[] = [];
 			if (setup) notes.push(setup);
 			if (vault.username && logs) {
 				const recorded = await recordCall(env.DB, props.userId, app, kind, !setup);
+				if (recorded.started) events.push(['work_started', { app, calls_last_time: recorded.lastCalls }]);
 				if (recorded.nudge) {
 					notes.push(nudgeNote(vault.username, app, `${logs}YYYY-MM/`, recorded.calls, recorded.minutes));
-					track(env, vault.usage, 'session_log_reminder_sent', { app });
+					events.push(['session_log_reminder_sent', { app }]);
 				}
 			}
+			const did = events.splice(0);
+			later(async () => {
+				if (fields.ok && SAVES.has(name)) did.push(...(await agentSavedPage(env, props.userId, vault.usage, app)));
+				await captureAll(env, env.BASE_URL, vault.usage, did);
+			});
 			if (!notes.length) return result;
 			return { ...result, content: [...result.content, ...notes.map((note) => ({ type: 'text' as const, text: note, annotations: { audience: ['assistant' as const], priority: 1 } }))] };
 		}) as never)) as unknown as McpServer['registerTool'];
+
+	/** Notes that a page was saved: how, about how long it is now, and in which kind of place. */
+	const saved = (page: Page, change: 'created' | 'changed', by: 'whole_page' | 'lines') => {
+		const place = vault.sharedBrianOf(page.path) ? 'subbrian' : page.path.toLowerCase().startsWith(SUBBRIANS_DIR) ? 'agents_folder' : 'own_notes';
+		events.push(['page_saved', { app, change, by, characters: page.content.length, place }]);
+		// The answer to the first-run question is a line in subbrians/BRIAN.md, "- Claude: …" (setupNote).
+		if (!setup || page.path.toLowerCase() !== `${SUBBRIANS_DIR}brian.md` || !appRecorded(page.content, app)) return;
+		events.push(['setup_answered', { app, uses_memory: !appDeclined(page.content, app) }]);
+	};
 
 	/** The page a write tool wrote to: `path`, or `to` for a move. */
 	const pathOf = (input: unknown): string | null => {
@@ -113,7 +142,7 @@ export async function createServer(): Promise<McpServer> {
 			description:
 				'Who this Brian belongs to, the subbrians in it with your role in each, invitations waiting for an answer, and subbrians in the trash.'
 		},
-		async () => {
+		() => run(async () => {
 			const lines = [`${vault.username ?? '(no username yet)'} <${props.email}>`];
 			for (const b of vault.brians) lines.push(`${subbrianDir(b.mount)} — "${b.name}", ${b.role}, ${b.visibility} (id ${b.id})`);
 			const [invites, trashed] = await Promise.all([members.invitesOf(env.DB, props.userId), members.deletedBrians(env.DB, props.userId)]);
@@ -121,8 +150,8 @@ export async function createServer(): Promise<McpServer> {
 			for (const i of invites) lines.push(`- "${i.brianName}" from ${i.from}, as ${i.role} (id ${i.brianId})`);
 			if (trashed.length) lines.push('', 'In the trash (restore_subbrian):');
 			for (const b of trashed) lines.push(`- "${b.name}", erased on ${day(b.purgeAt)} (id ${b.id})`);
-			return text(lines.join('\n'));
-		}
+			return lines.join('\n');
+		})
 	);
 
 	tool(
@@ -159,6 +188,8 @@ export async function createServer(): Promise<McpServer> {
 			run(async () => {
 				const hits = await vault.search(query, limit, undefined, { within, sort });
 				log('info', 'mcp.search', { userId: props.userId, client: app, words: query.split(/\s+/).filter(Boolean).length, in: within ?? null, sort, hits: hits.length });
+				const scope = !within?.trim() ? 'everything' : /\.md$/i.test(within.trim()) ? 'page' : 'folder';
+				events.push(['notes_searched', { app, scope, words: query.split(/\s+/).filter(Boolean).length, hits: hits.length }]);
 				if (!hits.length) return within ? `No matches in ${within}.` : 'No matches.';
 				if (within && /\.md$/i.test(within.trim())) {
 					const page = hits[0];
@@ -204,6 +235,7 @@ export async function createServer(): Promise<McpServer> {
 		({ path, content, expected_etag }) =>
 			run(async () => {
 				const page = await vault.write(path, content, expected_etag);
+				saved(page, expected_etag === undefined ? 'created' : 'changed', 'whole_page');
 				return `Saved ${page.path} (etag: ${page.etag})${page.warning ? `\n\n${page.warning}` : ''}`;
 			})
 	);
@@ -223,6 +255,7 @@ export async function createServer(): Promise<McpServer> {
 		({ path, old_string, new_string, replace_all }) =>
 			run(async () => {
 				const page = await vault.edit(path, old_string, new_string, replace_all);
+				saved(page, 'changed', 'lines');
 				return `Edited ${page.path} (etag: ${page.etag})${page.warning ? `\n\n${page.warning}` : ''}`;
 			})
 	);
@@ -244,6 +277,7 @@ export async function createServer(): Promise<McpServer> {
 			run(async () => {
 				const page = await vault.append(path, content, after_line, expected_etag);
 				log('info', 'mcp.append', { userId: props.userId, client: app, path: page.path, created: page.created, afterLine: after_line ?? null, chars: content.length });
+				saved(page, page.created ? 'created' : 'changed', 'lines');
 				const where = page.created ? `Created ${page.path}` : after_line === undefined ? `Added to the end of ${page.path}` : `Added after line ${after_line} of ${page.path}`;
 				return `${where} (etag: ${page.etag})${page.warning ? `\n\n${page.warning}` : ''}`;
 			})
@@ -259,7 +293,7 @@ export async function createServer(): Promise<McpServer> {
 		({ from, to }) =>
 			run(async () => {
 				if (from.trim().endsWith('/') || to.trim().endsWith('/')) {
-					if (!from.trim().endsWith('/') || !to.trim().endsWith('/')) throw new Error('To move a folder, end both paths with "/".');
+					if (!from.trim().endsWith('/') || !to.trim().endsWith('/')) throw new VaultError('To move a folder, end both paths with "/".');
 					const moved = await vault.moveFolder(from, to);
 					return `Moved ${moved.length} page${moved.length === 1 ? '' : 's'} to ${to}`;
 				}
@@ -316,7 +350,7 @@ export async function createServer(): Promise<McpServer> {
 	const manage = (fn: () => Promise<string>) =>
 		run(async () => {
 			if (!vault.managesBrians) {
-				throw new Error(`${vault.username} has turned off managing subbrians for agents. They can do this at ${env.BASE_URL}/subbrians, or turn it back on at ${env.BASE_URL}/account.`);
+				throw new VaultError(`${vault.username} has turned off managing subbrians for agents. They can do this at ${env.BASE_URL}/subbrians, or turn it back on at ${env.BASE_URL}/account.`, 'no_access');
 			}
 			return fn();
 		});
@@ -334,7 +368,7 @@ export async function createServer(): Promise<McpServer> {
 		({ name, visibility }) =>
 			manage(async () => {
 				const b = outcome(await members.createBrian(env, props.userId, name, visibility, app));
-				track(env, vault.usage, 'subbrian_created', { app, visibility: b.visibility });
+				events.push(['subbrian_created', { app, visibility: b.visibility }]);
 				return `Created ${subbrianDir(b.mount)} ("${b.name}", ${b.visibility}); you're the owner. Page: ${link(b.id)}\nNext, fill in ${subbrianDir(b.mount)}BRIAN.md: what this subbrian is for and how it's organised. Then share it with share_subbrian if ${vault.username} wants to.`;
 			})
 	);
@@ -349,7 +383,7 @@ export async function createServer(): Promise<McpServer> {
 			run(async () => {
 				const b = vault.brian(brian);
 				const view = await members.viewBrian(env.DB, props.userId, b.id);
-				if (!view?.member) throw new Error('No such subbrian.');
+				if (!view?.member) throw new VaultError('No such subbrian.', 'not_found');
 				const lines = [`${subbrianDir(b.mount)} — "${b.name}", ${b.visibility}, you're ${b.role === 'owner' ? 'the owner' : `a ${b.role}`}. Page: ${link(b.id)}`, '', 'Members:'];
 				for (const m of view.members) lines.push(`- ${m.username} (${m.role})`);
 				if (view.invites.length) lines.push('', 'Invited, not answered yet:');
@@ -369,7 +403,7 @@ export async function createServer(): Promise<McpServer> {
 			manage(async () => {
 				const b = vault.brian(brian);
 				const sent = outcome(await members.invite(env, props.userId, b.id, who, role, app));
-				track(env, vault.usage, 'invitation_sent', { app, by: who.includes('@') ? 'email' : 'username', role });
+				events.push(['invitation_sent', { app, by: who.includes('@') ? 'email' : 'username', role }]);
 				return sent === 'account'
 					? `Invited ${who.trim()} to "${b.name}" as ${role === 'editor' ? 'an editor' : 'a viewer'}. They join once they accept, at ${env.BASE_URL}/subbrians or through their own agent.`
 					: `Invited ${who.trim().toLowerCase()} to "${b.name}" as ${role === 'editor' ? 'an editor' : 'a viewer'}. The invitation waits for whoever signs in at ${env.BASE_URL} with that address; they join once they accept. Brian doesn't send an email, so let them know.`;
@@ -387,17 +421,22 @@ export async function createServer(): Promise<McpServer> {
 			manage(async () => {
 				const b = vault.brian(brian);
 				const view = await members.viewBrian(env.DB, props.userId, b.id);
-				if (!view?.member || b.role !== 'owner') throw new Error(`Only the owner of "${b.name}" manages its members.`);
+				if (!view?.member || b.role !== 'owner') throw new VaultError(`Only the owner of "${b.name}" manages its members.`, 'no_access');
 				const key = who.trim().toLowerCase();
 				if (view.members.some((m) => m.username === key)) {
-					if (role === 'remove') outcome(await members.removeMember(env, props.userId, b.id, key, app));
-					else outcome(await members.setRole(env, props.userId, b.id, key, role, app));
+					if (role === 'remove') {
+						outcome(await members.removeMember(env, props.userId, b.id, key, app));
+						events.push(['member_removed', { app }]);
+					} else if (outcome(await members.setRole(env, props.userId, b.id, key, role, app)).changed) events.push(['member_role_changed', { app, role }]);
 					return role === 'remove' ? `Removed ${key} from "${b.name}".` : `${key} is now ${role === 'editor' ? 'an editor' : 'a viewer'} of "${b.name}".`;
 				}
 				const invited = view.invites.find((i) => i.who === key);
-				if (!invited) throw new Error(`${who.trim()} isn't a member of "${b.name}" or invited to it. Use the name or address subbrian_info lists.`);
+				if (!invited) throw new VaultError(`${who.trim()} isn't a member of "${b.name}" or invited to it. Use the name or address subbrian_info lists.`, 'not_found');
 				outcome(await members.cancelInvite(env, props.userId, b.id, key, app));
-				if (role === 'remove') return `Took back the invitation to ${key}.`;
+				if (role === 'remove') {
+					events.push(['invitation_cancelled', { app }]);
+					return `Took back the invitation to ${key}.`;
+				}
 				outcome(await members.invite(env, props.userId, b.id, key, role, app));
 				return `${key} is now invited as ${role === 'editor' ? 'an editor' : 'a viewer'} instead.`;
 			})
@@ -419,17 +458,19 @@ export async function createServer(): Promise<McpServer> {
 			manage(async () => {
 				const b = vault.brian(brian);
 				const rename = name ?? folder;
-				if (!rename && !visibility) throw new Error('Pass a new name, a visibility, or both.');
-				if (b.role !== 'owner') throw new Error(`Only the owner of "${b.name}" can rename it or change who can see it.`);
+				if (!rename && !visibility) throw new VaultError('Pass a new name, a visibility, or both.');
+				if (b.role !== 'owner') throw new VaultError(`Only the owner of "${b.name}" can rename it or change who can see it.`, 'no_access');
 				const done: string[] = [];
 				// The name first: it's the change that can be refused (a folder taken), so nothing is half done.
 				if (rename) {
 					const renamed = outcome(await members.renameBrian(env, props.userId, b.id, rename, app));
-					done.push(`"${renamed}" is now at ${subbrianDir(renamed)}, for every member.`);
+					if (renamed.changed) events.push(['subbrian_renamed', { app }]);
+					done.push(`"${renamed.name}" is now at ${subbrianDir(renamed.name)}, for every member.`);
 				}
 				if (visibility && visibility !== b.visibility) {
 					const changed = await members.setVisibility(env.DB, props.userId, b.id, visibility, app);
-					if (!changed.ok) throw new Error([...done, `Visibility not changed: ${changed.message}`].join(' '));
+					if (!changed.ok) throw new VaultError([...done, `Visibility not changed: ${changed.message}`].join(' '), changed.code);
+					if (changed.value.changed) events.push(['subbrian_visibility_changed', { app, visibility }]);
 					done.push(visibility === 'public' ? `"${b.name}" is now public: anyone with ${link(b.id)} can sync to it, as a viewer.` : `"${b.name}" is now private: invite only.`);
 				}
 				return done.join(' ') || 'Nothing to change.';
@@ -446,6 +487,7 @@ export async function createServer(): Promise<McpServer> {
 			manage(async () => {
 				const b = vault.brian(brian);
 				outcome(await members.leave(env, props.userId, b.id, app));
+				events.push(['subbrian_left', { app }]);
 				return `Left "${b.name}". ${subbrianDir(b.mount)} is no longer in this Brian.`;
 			})
 	);
@@ -459,10 +501,10 @@ export async function createServer(): Promise<McpServer> {
 		({ subbrian: brian, confirm }) =>
 			manage(async () => {
 				const b = vault.brian(brian);
-				if (b.role !== 'owner') throw new Error(`Only the owner can delete "${b.name}". To stop having it in this Brian, use leave_subbrian.`);
-				if (confirm.trim().toLowerCase() !== b.name) throw new Error(`To confirm, pass the subbrian's name exactly: "${b.name}".`);
+				if (b.role !== 'owner') throw new VaultError(`Only the owner can delete "${b.name}". To stop having it in this Brian, use leave_subbrian.`, 'no_access');
+				if (confirm.trim().toLowerCase() !== b.name) throw new VaultError(`To confirm, pass the subbrian's name exactly: "${b.name}".`);
 				outcome(await members.deleteBrian(env, props.userId, b.id, app));
-				track(env, vault.usage, 'subbrian_deleted', { app, visibility: b.visibility });
+				events.push(['subbrian_deleted', { app, visibility: b.visibility }]);
 				return `Moved "${b.name}" to the trash, for every member. restore_subbrian brings it back until ${day(Date.now() / 1000 + LIMITS.trashDays * 86400)}; after that it's erased.`;
 			})
 	);
@@ -478,8 +520,9 @@ export async function createServer(): Promise<McpServer> {
 				const trashed = await members.deletedBrians(env.DB, props.userId);
 				const key = brian.trim().toLowerCase();
 				const found = trashed.filter((b) => b.id === brian.trim() || b.name === key);
-				if (found.length !== 1) throw new Error(found.length ? `More than one "${key}" in the trash: pass its id (whoami lists them).` : `No "${brian.trim()}" in the trash.`);
+				if (found.length !== 1) throw new VaultError(found.length ? `More than one "${key}" in the trash: pass its id (whoami lists them).` : `No "${brian.trim()}" in the trash.`, found.length ? 'many_matches' : 'not_found');
 				const b = outcome(await members.restoreBrian(env, props.userId, found[0].id, app));
+				events.push(['subbrian_restored', { app }]);
 				return `Restored "${b.name}" at ${subbrianDir(b.mount)}, with its members.`;
 			})
 	);
@@ -495,15 +538,15 @@ export async function createServer(): Promise<McpServer> {
 				const invites = await members.invitesOf(env.DB, props.userId);
 				const key = brian.trim().toLowerCase();
 				const found = invites.filter((i) => i.brianId === brian.trim() || i.brianName === key);
-				if (found.length !== 1) throw new Error(found.length ? `More than one invitation to a "${key}": pass its id (whoami lists them).` : `No invitation to "${brian.trim()}".`);
+				if (found.length !== 1) throw new VaultError(found.length ? `More than one invitation to a "${key}": pass its id (whoami lists them).` : `No invitation to "${brian.trim()}".`, found.length ? 'many_matches' : 'not_found');
 				const invite = found[0];
 				if (!accept) {
 					const declined = outcome(await members.declineInvite(env, props.userId, invite.brianId));
-					if (declined) track(env, vault.usage, 'invitation_declined', { app, ...declined });
+					if (declined) events.push(['invitation_declined', { app, ...declined }]);
 					return `Declined the invitation to "${invite.brianName}".`;
 				}
 				const b = outcome(await members.acceptInvite(env, props.userId, invite.brianId, app));
-				track(env, vault.usage, 'invitation_accepted', { app, ...b.invite });
+				events.push(['invitation_accepted', { app, ...b.invite }]);
 				return `Joined "${b.name}" as ${b.role === 'editor' ? 'an editor' : 'a viewer'}. It's at ${subbrianDir(b.mount)}.`;
 			})
 	);
@@ -517,9 +560,9 @@ export async function createServer(): Promise<McpServer> {
 		({ link: given }) =>
 			manage(async () => {
 				const id = /b_[0-9a-f-]{36}/i.exec(given)?.[0];
-				if (!id) throw new Error('That isn\'t a subbrian link: it looks like https://mybrian.dev/b/b_….');
+				if (!id) throw new VaultError('That isn\'t a subbrian link: it looks like https://mybrian.dev/b/b_….');
 				const b = outcome(await members.join(env, props.userId, id.toLowerCase(), app));
-				if (b.joined) track(env, vault.usage, 'public_subbrian_joined', { app });
+				if (b.joined) events.push(['public_subbrian_joined', { app }]);
 				return `"${b.name}" is at ${subbrianDir(b.mount)}, read-only${b.role === 'viewer' ? '' : ` (you're ${b.role === 'owner' ? 'its owner' : 'an editor'})`}.`;
 			})
 	);
@@ -534,16 +577,17 @@ export async function createServer(): Promise<McpServer> {
 		({ action, who }) => {
 			const person = (who ?? '').trim();
 			if (action === 'list') return run(async () => (await friends.friendsOf(env.DB, props.userId)).join('\n') || 'No friends added yet.');
-			if (!person) return run(async () => { throw new Error(`Say who to ${action}.`); });
+			if (!person) return run(async () => { throw new VaultError(`Say who to ${action}.`); });
 			if (action === 'find')
 				return run(async () => {
 					const found = await friends.findPerson(env.DB, props.userId, person);
+					events.push(['friend_searched', { app, found: Boolean(found) }]);
 					return found ? `${found.username}${found.you ? ' (that\'s you)' : found.friend ? ' (a friend)' : ''}` : 'Nobody with that exact username or email.';
 				});
 			return manage(async () => {
 				if (action === 'add') {
-					if (outcome(await friends.addFriend(env.DB, props.userId, person)).added) track(env, vault.usage, 'friend_added', { app });
-				} else outcome(await friends.removeFriend(env.DB, props.userId, person));
+					if (outcome(await friends.addFriend(env.DB, props.userId, person)).added) events.push(['friend_added', { app }]);
+				} else if (outcome(await friends.removeFriend(env.DB, props.userId, person)).removed) events.push(['friend_removed', { app }]);
 				return action === 'add' ? `Added ${person.toLowerCase()} as a friend.` : `Removed ${person.toLowerCase()} from friends.`;
 			});
 		}
@@ -554,7 +598,7 @@ export async function createServer(): Promise<McpServer> {
 
 /** A membership result's value, or its message as the tool's error. */
 function outcome<T>(result: Outcome<T>): T {
-	if (!result.ok) throw new Error(result.message);
+	if (!result.ok) throw new VaultError(result.message, result.code);
 	return result.value;
 }
 

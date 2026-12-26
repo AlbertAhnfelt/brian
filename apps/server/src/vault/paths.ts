@@ -1,7 +1,15 @@
-import { LIMITS } from '@brian/shared';
+import { LIMITS, type Failure } from '@brian/shared';
 import { pathProblem, repairPath as repairSegments } from '@brian/sync';
 
-export class VaultError extends Error {}
+/** Something the caller can fix, said in the message. `code` is the same for usage events, which never get the message. */
+export class VaultError extends Error {
+	constructor(
+		message: string,
+		readonly code: Failure = 'invalid'
+	) {
+		super(message);
+	}
+}
 
 /**
  * Normalizes a page path ("notes/today.md"): no leading slash, no empty, "." or ".." segments.
@@ -51,10 +59,10 @@ export function normalizePrefix(input = ''): string {
 export function checkSize(content: string, extraChars = 0): void {
 	// Cheap upper bound first (a UTF-16 unit is at most 3 UTF-8 bytes), so huge results are never built.
 	if (content.length + extraChars > LIMITS.pageBytes) {
-		throw new VaultError(`Pages can be at most ${(LIMITS.pageBytes / 1_000_000).toFixed(2)} MB.`);
+		throw new VaultError(`Pages can be at most ${(LIMITS.pageBytes / 1_000_000).toFixed(2)} MB.`, 'too_large');
 	}
 	if (extraChars === 0 && new TextEncoder().encode(content).length > LIMITS.pageBytes) {
-		throw new VaultError(`Pages can be at most ${(LIMITS.pageBytes / 1_000_000).toFixed(2)} MB.`);
+		throw new VaultError(`Pages can be at most ${(LIMITS.pageBytes / 1_000_000).toFixed(2)} MB.`, 'too_large');
 	}
 }
 

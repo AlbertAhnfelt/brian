@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { formatBytes, LEGACY_FOLDER, LIMITS, loginAllowed, SUBBRIANS, withRules } from '@brian/shared';
+import { capture, formatBytes, LEGACY_FOLDER, LIMITS, loginAllowed, SUBBRIANS, withRules } from '@brian/shared';
 import {
 	applySplices,
 	decodeFrame,
@@ -16,7 +16,9 @@ import {
 	type Splice
 } from '@brian/sync';
 import * as Y from 'yjs';
+import { crashed, quietly, usageOf } from '../analytics';
 import { log } from '../log';
+import { pluginFields, syncRefused, ticketInfo, type PluginInfo, type SyncRefusal } from '../sync/plugin';
 import {
 	checkMarkdown,
 	checkSize,
@@ -149,7 +151,16 @@ interface Session {
 	email: string;
 	source: string;
 	role: Role;
+	/** For usage events. Not there on sockets opened by code from before them. */
+	openedAt?: number;
+	plugin?: PluginInfo;
 }
+
+/** The refusals that say something went wrong. The rest are how devices catch up with each other. */
+const REFUSALS: Partial<Record<ErrorCode, SyncRefusal>> = { 'read-only': 'read_only', full: 'full', refused: 'refused', 'bad-request': 'bad_request' };
+
+/** How the server closes a socket, on purpose. */
+const CLOSED_BY_US = [4003, 4004];
 
 /** A sync request refused with a protocol error code. */
 class SyncError extends Error {
@@ -161,7 +172,11 @@ class SyncError extends Error {
 	}
 }
 /** A write refused because the owner's storage is full. Sync keeps it and tries again later. */
-export class StorageFull extends VaultError {}
+export class StorageFull extends VaultError {
+	constructor(message: string) {
+		super(message, 'full');
+	}
+}
 
 /** A replace_all with more matches than this is applied as one diff instead of one splice each. */
 const MAX_EXACT_SPLICES = 200;
@@ -404,7 +419,7 @@ export class Vault extends DurableObject<Env> {
 
 	read(path: string): Page {
 		const page = this.find(normalizePath(path));
-		if (!page) throw new VaultError(`No page at "${path}".`);
+		if (!page) throw new VaultError(`No page at "${path}".`, 'not_found');
 		return page;
 	}
 
@@ -419,11 +434,11 @@ export class Vault extends DurableObject<Env> {
 			checkSize(text);
 			const existing = this.find(key);
 			if (expectedEtag === undefined && existing) {
-				throw new VaultError(`"${existing.path}" already exists. Read it and pass its etag to overwrite it.`);
+				throw new VaultError(`"${existing.path}" already exists. Read it and pass its etag to overwrite it.`, 'exists');
 			}
-			if (expectedEtag !== undefined && !existing) throw new VaultError(`No page at "${key}" to overwrite.`);
+			if (expectedEtag !== undefined && !existing) throw new VaultError(`No page at "${key}" to overwrite.`, 'not_found');
 			if (expectedEtag !== undefined && existing && existing.etag !== expectedEtag) {
-				throw new VaultError(`"${existing.path}" changed since you read it. Read it again and retry.`);
+				throw new VaultError(`"${existing.path}" changed since you read it. Read it again and retry.`, 'changed');
 			}
 			if (existing) return this.change(existing, splices(existing.content, text), by);
 			const created = this.inExistingFolders(key);
@@ -439,9 +454,9 @@ export class Vault extends DurableObject<Env> {
 			const oldString = normalizeText(oldText);
 			const newString = normalizeText(newText);
 			const count = oldString ? page.content.split(oldString).length - 1 : 0;
-			if (count === 0) throw new VaultError(`The text to replace was not found in "${page.path}".`);
+			if (count === 0) throw new VaultError(`The text to replace was not found in "${page.path}".`, 'no_match');
 			if (count > 1 && !replaceAll) {
-				throw new VaultError(`The text to replace appears ${count} times in "${page.path}". Add context or set replace_all.`);
+				throw new VaultError(`The text to replace appears ${count} times in "${page.path}". Add context or set replace_all.`, 'many_matches');
 			}
 			const replacements = replaceAll ? count : 1;
 			checkSize(page.content, replacements * (newString.length - oldString.length));
@@ -480,11 +495,11 @@ export class Vault extends DurableObject<Env> {
 			if (!addition.trim()) throw new VaultError('Nothing to add: content is empty.');
 			const page = this.find(key);
 			if (afterLine !== undefined) {
-				if (!page) throw new VaultError(`No page at "${key}" to add to.`);
+				if (!page) throw new VaultError(`No page at "${key}" to add to.`, 'not_found');
 				if (expectedEtag === undefined) throw new VaultError('after_line needs the etag from the read_page that showed you that line.');
 			}
 			if (expectedEtag !== undefined && page && page.etag !== expectedEtag) {
-				throw new VaultError(`"${page.path}" changed since you read it, so its line numbers may have moved. Read it again and retry.`);
+				throw new VaultError(`"${page.path}" changed since you read it, so its line numbers may have moved. Read it again and retry.`, 'changed');
 			}
 			if (!page) {
 				const created = this.inExistingFolders(key);
@@ -509,7 +524,7 @@ export class Vault extends DurableObject<Env> {
 			checkMarkdown(target);
 			const clash = this.find(target);
 			// Only the page itself may already answer to the target: that's a change of case.
-			if (clash && clash.id !== page.id) throw new VaultError(`"${clash.path}" already exists.`);
+			if (clash && clash.id !== page.id) throw new VaultError(`"${clash.path}" already exists.`, 'exists');
 			if (!clash) target = this.inExistingFolders(target);
 			if (target === page.path) return page;
 			return this.relocate(page, target, by);
@@ -535,12 +550,12 @@ export class Vault extends DurableObject<Env> {
 			const pages = this.sql
 				.exec<PageRow>(`SELECT id, path, content, etag, updated_at FROM pages WHERE substr(fold, 1, length(?1)) = ?1`, foldPath(source))
 				.toArray();
-			if (!pages.length) throw new VaultError(`No folder at "${source}".`);
+			if (!pages.length) throw new VaultError(`No folder at "${source}".`, 'not_found');
 			const moves = pages.map((row) => ({ row, target: normalizePath(destination + row.path.split('/').slice(depth).join('/')) }));
 			if (!number) {
 				for (const { row, target } of moves) {
 					const clash = this.find(target);
-					if (clash && clash.id !== row.id) throw new VaultError(`"${clash.path}" already exists.`);
+					if (clash && clash.id !== row.id) throw new VaultError(`"${clash.path}" already exists.`, 'exists');
 				}
 			}
 			return moves.map(({ row, target }) => {
@@ -600,7 +615,7 @@ export class Vault extends DurableObject<Env> {
 				foldPath(source)
 			)
 			.toArray();
-		if (!rows.length) throw new VaultError(`No folder at "${source}".`);
+		if (!rows.length) throw new VaultError(`No folder at "${source}".`, 'not_found');
 		return rows.map((row) => ({ path: row.path, rel: row.path.split('/').slice(depth).join('/'), bytes: row.bytes }));
 	}
 
@@ -656,7 +671,7 @@ export class Vault extends DurableObject<Env> {
 				checkSize(text);
 				const existing = this.find(key);
 				if (existing && existing.content === text) skipped.push(existing.path);
-				else if (existing) throw new VaultError(`"${existing.path}" already exists.`);
+				else if (existing) throw new VaultError(`"${existing.path}" already exists.`, 'exists');
 				else {
 					const target = this.inExistingFolders(key);
 					this.checkCanCreate(target);
@@ -845,7 +860,7 @@ export class Vault extends DurableObject<Env> {
 					group.action
 				)
 				.toArray();
-			if (!rows.length) throw new VaultError('That change is no longer in the history.');
+			if (!rows.length) throw new VaultError('That change is no longer in the history.', 'not_found');
 			let undone = 0;
 			const empty = Y.encodeStateAsUpdate(new Y.Doc());
 			for (const row of rows) {
@@ -973,6 +988,7 @@ export class Vault extends DurableObject<Env> {
 			await this.report();
 		} catch (error) {
 			console.error('storage report failed', (error as Error).message);
+			crashed(this.env, 'storage_report', error, 'Brian', async () => null, this.later);
 		}
 	}
 
@@ -998,10 +1014,10 @@ export class Vault extends DurableObject<Env> {
 		const save = (bytes: number) =>
 			db
 				.prepare(
-					`INSERT INTO storage (vault, owner, bytes, updated_at) VALUES (?, ?, ?, ?)
-					 ON CONFLICT (vault) DO UPDATE SET owner = excluded.owner, bytes = excluded.bytes, updated_at = excluded.updated_at`
+					`INSERT INTO storage (vault, owner, bytes, pages, updated_at) VALUES (?, ?, ?, ?, ?)
+					 ON CONFLICT (vault) DO UPDATE SET owner = excluded.owner, bytes = excluded.bytes, pages = excluded.pages, updated_at = excluded.updated_at`
 				)
-				.bind(name, owner, bytes, Date.now())
+				.bind(name, owner, bytes, this.pageCount(), Date.now())
 				.run();
 		let bytes = this.usedBytes();
 		await save(bytes);
@@ -1094,7 +1110,8 @@ export class Vault extends DurableObject<Env> {
 	/** Opens a sync WebSocket for the holder of a valid ticket (`?ticket=<name>.<secret>`). */
 	async fetch(request: Request): Promise<Response> {
 		if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('Expected a WebSocket.', { status: 426 });
-		const secret = new URL(request.url).searchParams.get('ticket')?.split('.').pop() ?? '';
+		const ticket = new URL(request.url).searchParams.get('ticket') ?? '';
+		const secret = ticket.split('.').pop() ?? '';
 		const hash = await sha256(secret);
 		// Looked up and spent in one synchronous step, so a ticket can't open two sockets.
 		const row = this.sql
@@ -1106,11 +1123,15 @@ export class Vault extends DurableObject<Env> {
 			.toArray()[0];
 		if (!row) {
 			log('warn', 'sync.socket.refused', { brian: this.ctx.id.toString(), reason: 'ticket_unknown_or_expired' });
+			// Only at a personal brian, which says whose device it is: a device connects there too.
+			const user = this.ctx.id.name ?? 'b_';
+			if (!user.startsWith('b_')) syncRefused(this.env, 'bad_ticket', ticketInfo(ticket), () => usageOf(this.env.DB, user), user, this.later);
 			return new Response('This sync ticket is invalid or has expired.', { status: 401 });
 		}
 		const [client, server] = Object.values(new WebSocketPair());
 		this.ctx.acceptWebSocket(server);
-		server.serializeAttachment({ user: row.user_id, email: row.email, source: row.source, role: row.role } satisfies Session);
+		const session: Session = { user: row.user_id, email: row.email, source: row.source, role: row.role, openedAt: Date.now(), plugin: ticketInfo(ticket) };
+		server.serializeAttachment(session);
 		log('info', 'sync.socket.open', { brian: this.ctx.id.toString(), userId: row.user_id, source: row.source, role: row.role, sockets: this.ctx.getWebSockets().length });
 		return new Response(null, { status: 101, webSocket: client });
 	}
@@ -1155,8 +1176,13 @@ export class Vault extends DurableObject<Env> {
 				error instanceof SyncError ? error.code : error instanceof StorageFull ? 'full' : error instanceof VaultError ? 'refused' : 'bad-request';
 			const session = ws.deserializeAttachment() as Session | null;
 			const fields = { brian: this.ctx.id.toString(), userId: session?.user, source: session?.source, code, message: (error as Error).message };
-			if (!(error instanceof SyncError || error instanceof VaultError)) log('error', 'sync.request.failed', { ...fields, stack: (error as Error).stack });
+			const broke = !(error instanceof SyncError || error instanceof VaultError);
+			if (broke) log('error', 'sync.request.failed', { ...fields, stack: (error as Error).stack });
 			else log('warn', 'sync.request.refused', fields);
+			const who = async () => session && usageOf(this.env.DB, session.user);
+			if (broke) crashed(this.env, 'sync_message', error, 'Obsidian', who, this.later);
+			const refusal = broke ? 'crashed' : REFUSALS[code];
+			if (refusal) syncRefused(this.env, refusal, session?.plugin ?? null, who, session?.user, this.later);
 			ws.send(encodeFrame({ t: 'error', ref, code, message: (error as Error).message } satisfies Reply));
 		} finally {
 			this.origin = null;
@@ -1166,11 +1192,63 @@ export class Vault extends DurableObject<Env> {
 	webSocketClose(ws: WebSocket, code: number): void {
 		const session = ws.deserializeAttachment() as Session | null;
 		log('info', 'sync.socket.closed', { brian: this.ctx.id.toString(), userId: session?.user, source: session?.source, code });
+		if (session) this.connectionEnded(ws, session, code);
 		try {
 			ws.close(code === 1005 ? 1000 : code, 'Closed.');
 		} catch {
 			// Already closed.
 		}
+	}
+
+	/**
+	 * Sends how long a device was connected, and how many of the user's were. Only from their personal
+	 * brian: a device opens a socket to each of its brians at once. Not for sockets the server closed
+	 * itself, whose devices are back in a moment.
+	 */
+	private connectionEnded(ws: WebSocket, session: Session, code: number): void {
+		const { user, openedAt, plugin } = session;
+		if (!this.env.POSTHOG_KEY || !openedAt || !plugin || this.ctx.id.name !== user || CLOSED_BY_US.includes(code)) return;
+		const minutes = (Date.now() - openedAt) / 60_000;
+		const devices = 1 + this.ctx.getWebSockets().filter((other) => other !== ws && (other.deserializeAttachment() as Session).user === user).length;
+		// Looked up now, not when the socket opened: they may have turned usage events off since.
+		this.later(async () =>
+			capture(this.env, this.env.BASE_URL, await usageOf(this.env.DB, user), 'obsidian_connection_ended', { app: 'Obsidian', ...pluginFields(plugin), minutes, devices })
+		);
+	}
+
+	/** Runs work for usage events once the request is answered. */
+	private later = (work: () => Promise<void>): void => this.ctx.waitUntil(quietly(work));
+
+	/** How many changes to pages `user` made with `source` on `day` (YYYY-MM-DD, UTC). */
+	changesOn(day: string, user: string, source: string): number {
+		const from = Date.parse(day);
+		return this.sql
+			.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM history WHERE at >= ? AND at < ? AND user_id = ? AND source = ?`, from, from + 86_400_000, user, source)
+			.one().n;
+	}
+
+	/** Who made the change being committed, when it's to a subbrian. */
+	private changedBy: Author | null = null;
+	/** Members already counted by `sharedChange`, as "<day> <user>". */
+	private counted = new Set<string>();
+
+	/**
+	 * Someone changed a page of a subbrian: an event once a day, unless it's theirs. The day is marked
+	 * in D1, and remembered here so that it's asked once, not at every change.
+	 */
+	private sharedChange({ user, source }: Author): void {
+		const brian = this.ctx.id.name!;
+		const day = new Date().toISOString().slice(0, 10);
+		if (!this.env.POSTHOG_KEY || this.counted.has(`${day} ${user}`)) return;
+		this.counted.add(`${day} ${user}`);
+		this.later(async () => {
+			const marked = await this.env.DB.prepare(
+				`UPDATE members SET edited_on = ?1 WHERE brian_id = ?2 AND user_id = ?3 AND role != 'owner' AND edited_on IS NOT ?1`
+			)
+				.bind(day, brian, user)
+				.run();
+			if (marked.meta.changes) await capture(this.env, this.env.BASE_URL, await usageOf(this.env.DB, user), 'shared_page_changed', { app: source });
+		});
 	}
 
 	/** Handles one request from a device; returns the fields and payloads of its `ok` reply. */
@@ -1328,6 +1406,7 @@ export class Vault extends DurableObject<Env> {
 				throw error;
 			}
 			this.scheduleReport();
+			if (this.changedBy) this.sharedChange(this.changedBy);
 			for (const ws of this.ctx.getWebSockets()) {
 				if (ws === this.origin) continue;
 				for (const frame of this.outbox) {
@@ -1342,6 +1421,7 @@ export class Vault extends DurableObject<Env> {
 		} finally {
 			this.outbox = [];
 			this.changeAt = null;
+			this.changedBy = null;
 		}
 	}
 
@@ -1350,12 +1430,15 @@ export class Vault extends DurableObject<Env> {
 		if (this.ctx.getWebSockets().length) this.outbox.push(encodeFrame(message, payloads));
 	}
 
+	private pageCount(): number {
+		return this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM pages`).one().n;
+	}
+
 	/** New pages must be markdown, and the vault must have room. */
 	private checkCanCreate(path: string): void {
 		checkMarkdown(path);
-		const count = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM pages`).one().n;
-		if (count >= LIMITS.pagesPerBrian) {
-			throw new VaultError(`This brian is full (${LIMITS.pagesPerBrian.toLocaleString('en-US')} pages). Delete some pages to make room.`);
+		if (this.pageCount() >= LIMITS.pagesPerBrian) {
+			throw new VaultError(`This brian is full (${LIMITS.pagesPerBrian.toLocaleString('en-US')} pages). Delete some pages to make room.`, 'full');
 		}
 	}
 
@@ -1539,6 +1622,7 @@ export class Vault extends DurableObject<Env> {
 	/** Adds to the page's history, folding a quick run of edits by one author into one entry. */
 	private record(pageId: string, action: HistoryEntry['action'], path: string, fromPath: string | null, by: Author): void {
 		const now = this.changeAt ?? Date.now();
+		if (by.user && this.ctx.id.name?.startsWith('b_')) this.changedBy = by;
 		if (action === 'edit') {
 			const last = this.sql
 				.exec<{ seq: number; action: string; user_id: string; source: string; at: number }>(
@@ -1604,7 +1688,7 @@ export class Vault extends DurableObject<Env> {
 
 	private saveDoc(pageId: string, doc: Y.Doc): void {
 		const state = Y.encodeStateAsUpdate(doc);
-		if (state.length > MAX_STATE_BYTES) throw new VaultError('This page has grown too large to store.');
+		if (state.length > MAX_STATE_BYTES) throw new VaultError('This page has grown too large to store.', 'too_large');
 		this.sql.exec(`DELETE FROM ystate WHERE page_id = ?`, pageId);
 		for (let part = 0; part * PART_BYTES < state.length || part === 0; part++) {
 			const chunk = state.slice(part * PART_BYTES, (part + 1) * PART_BYTES);

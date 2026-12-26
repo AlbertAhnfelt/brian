@@ -1,6 +1,6 @@
 import { AuthorizationError, CimdFetchError } from '@cloudflare/workers-oauth-provider';
 import { capture, getSessionUser, loginAllowed, readCookie, SESSION_COOKIE, type User } from '@brian/shared';
-import { later, track } from '../analytics';
+import { connectionFailed, later, track } from '../analytics';
 import { SCOPE, type Props } from '../props';
 import { consentPage } from './consent';
 import { escape, page } from './html';
@@ -14,8 +14,9 @@ export const authHandler = {
 		const { pathname } = new URL(request.url);
 		if (pathname !== '/authorize') return new Response('Not found', { status: 404 });
 
+		let session: User | null = null;
 		try {
-			const session = await getSessionUser(env.DB, readCookie(request.headers.get('Cookie'), SESSION_COOKIE));
+			session = await getSessionUser(env.DB, readCookie(request.headers.get('Cookie'), SESSION_COOKIE));
 			const user = session && loginAllowed(env, session.email) ? session : null;
 			if (request.method === 'GET') {
 				if (!user) return toWebsite(request, env, '/login');
@@ -24,9 +25,13 @@ export const authHandler = {
 				return await showConsent(request, env, user);
 			}
 			if (request.method === 'POST' && user?.username) return await submitConsent(request, env, user);
-			if (request.method === 'POST') return html(errorPage('Your session ended. Start connecting again from your app.'), 401);
+			if (request.method === 'POST') {
+				connectionFailed(env, 'signed_out', async () => session);
+				return html(errorPage('Your session ended. Start connecting again from your app.'), 401);
+			}
 			return new Response('Method not allowed', { status: 405 });
 		} catch (error) {
+			if (error instanceof AuthorizationError || error instanceof CimdFetchError) refused(request, env, session, error);
 			if (error instanceof AuthorizationError && error.redirectTo) {
 				return Response.redirect(error.redirectTo, 302);
 			}
@@ -39,6 +44,20 @@ export const authHandler = {
 		}
 	}
 };
+
+/** Notes why an app's request was turned down. The library says it in words only, so this looks at what it checked. */
+function refused(request: Request, env: Env, who: User | null, error: AuthorizationError | CimdFetchError): void {
+	const reason = async () => {
+		if (error instanceof CimdFetchError) return 'unknown_app';
+		// The approval page was open too long, or was used already.
+		if (request.method === 'POST') return 'expired';
+		// Once the app and its redirect address are fine, errors go back to the app.
+		if (error.redirectTo) return 'bad_request';
+		const client = new URL(request.url).searchParams.get('client_id');
+		return client && (await env.OAUTH_PROVIDER.lookupClient(client)) ? 'bad_redirect' : 'unknown_app';
+	};
+	later(async () => connectionFailed(env, await reason(), async () => who));
+}
 
 /** Sends the user to a website page (sign-in, username), then back to this exact /authorize request. */
 function toWebsite(request: Request, env: Env, page: '/login' | '/welcome'): Response {
