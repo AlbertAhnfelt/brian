@@ -221,8 +221,8 @@ const memberRole = oneOf('editor', 'viewer');
 const invitedBy = oneOf('username', 'email');
 const invitation = { by: invitedBy, role: memberRole };
 const device = oneOf(...DEVICES);
-/** The plugin says both in a header (PLUGIN_HEADER in folders.ts). */
-const plugin = { plugin_version: pluginVersion, device: maybe(device) };
+/** The plugin says it in a header (PLUGIN_HEADER in folders.ts). */
+const plugin = { plugin_version: pluginVersion };
 const few = rough(0, 1, 2, 3, 6, 11);
 
 /** Every event we send, with its fields. All of them also carry the app and the environment. */
