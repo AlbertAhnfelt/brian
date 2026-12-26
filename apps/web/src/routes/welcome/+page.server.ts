@@ -18,6 +18,7 @@ export const actions: Actions = {
 		if (!locals.user) redirect(303, '/login');
 		const input = String((await request.formData()).get('username') ?? '');
 		const result = await setUsername(env.DB, locals.user.id, input);
+		if (!result.ok && result.reason) track(event, locals.user, 'username_refused', { reason: result.reason });
 		if (!result.ok) return fail(400, { username: input, message: result.message });
 		track(event, locals.user, 'username_chosen', {});
 		// The starting subbrians/BRIAN.md is a nicety: a failure here mustn't block onboarding.

@@ -12,6 +12,9 @@ export default defineConfig({
 		strictPort: true,
 		proxy: Object.fromEntries(serverPaths.map((path) => [path, { target: server, changeOrigin: false, ws: path === '/sync' }]))
 	},
+	// The server's source maps, for readable lines in Cloudflare's Issues: wrangler uploads them with the
+	// Worker. None for what the browser gets.
+	environments: { ssr: { build: { sourcemap: true } } },
 	plugins: [
 		sveltekit({
 			compilerOptions: {

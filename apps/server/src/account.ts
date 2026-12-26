@@ -95,12 +95,18 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return created;
 	}
 
-	setVisibility(userId: string, brianId: string, visibility: Visibility): Promise<Outcome> {
-		return members.setVisibility(this.env.DB, userId, brianId, visibility);
+	async setVisibility(userId: string, brianId: string, visibility: Visibility): Promise<Outcome> {
+		const set = await members.setVisibility(this.env.DB, userId, brianId, visibility);
+		if (!set.ok) return set;
+		if (set.value.changed) trackUser(this.env, userId, 'subbrian_visibility_changed', { app, visibility });
+		return done;
 	}
 
-	renameBrian(userId: string, brianId: string, name: string): Promise<Outcome<string>> {
-		return members.renameBrian(this.env, userId, brianId, name);
+	async renameBrian(userId: string, brianId: string, name: string): Promise<Outcome<string>> {
+		const renamed = await members.renameBrian(this.env, userId, brianId, name);
+		if (!renamed.ok) return renamed;
+		if (renamed.value.changed) trackUser(this.env, userId, 'subbrian_renamed', { app });
+		return { ok: true, value: renamed.value.name };
 	}
 
 	async invite(userId: string, brianId: string, who: string, role: Exclude<Role, 'owner'>): Promise<Outcome<Invited>> {
@@ -109,8 +115,11 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return sent;
 	}
 
-	cancelInvite(userId: string, brianId: string, who: string): Promise<Outcome> {
-		return members.cancelInvite(this.env, userId, brianId, who);
+	async cancelInvite(userId: string, brianId: string, who: string): Promise<Outcome> {
+		const cancelled = await members.cancelInvite(this.env, userId, brianId, who);
+		if (!cancelled.ok) return cancelled;
+		if (cancelled.value.changed) trackUser(this.env, userId, 'invitation_cancelled', { app });
+		return done;
 	}
 
 	invites(userId: string): Promise<Invite[]> {
@@ -130,12 +139,17 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return done;
 	}
 
-	setRole(userId: string, brianId: string, username: string, role: Exclude<Role, 'owner'>): Promise<Outcome> {
-		return members.setRole(this.env, userId, brianId, username, role);
+	async setRole(userId: string, brianId: string, username: string, role: Exclude<Role, 'owner'>): Promise<Outcome> {
+		const set = await members.setRole(this.env, userId, brianId, username, role);
+		if (!set.ok) return set;
+		if (set.value.changed) trackUser(this.env, userId, 'member_role_changed', { app, role });
+		return done;
 	}
 
-	removeMember(userId: string, brianId: string, username: string): Promise<Outcome> {
-		return members.removeMember(this.env, userId, brianId, username);
+	async removeMember(userId: string, brianId: string, username: string): Promise<Outcome> {
+		const removed = await members.removeMember(this.env, userId, brianId, username);
+		if (removed.ok) trackUser(this.env, userId, 'member_removed', { app });
+		return removed;
 	}
 
 	async join(userId: string, brianId: string): Promise<Outcome<BrianSummary>> {
@@ -144,8 +158,10 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return joined;
 	}
 
-	leave(userId: string, brianId: string): Promise<Outcome> {
-		return members.leave(this.env, userId, brianId);
+	async leave(userId: string, brianId: string): Promise<Outcome> {
+		const left = await members.leave(this.env, userId, brianId);
+		if (left.ok) trackUser(this.env, userId, 'subbrian_left', { app });
+		return left;
 	}
 
 	async deleteBrian(userId: string, brianId: string): Promise<Outcome> {
@@ -159,8 +175,10 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return members.deletedBrians(this.env.DB, userId);
 	}
 
-	restoreBrian(userId: string, brianId: string): Promise<Outcome<BrianSummary>> {
-		return members.restoreBrian(this.env, userId, brianId);
+	async restoreBrian(userId: string, brianId: string): Promise<Outcome<BrianSummary>> {
+		const restored = await members.restoreBrian(this.env, userId, brianId);
+		if (restored.ok) trackUser(this.env, userId, 'subbrian_restored', { app });
+		return restored;
 	}
 
 	activity(userId: string, filter: ActivityFilter = {}): Promise<ActivityPage> {
@@ -182,8 +200,9 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return members.agentsManageBrians(this.env.DB, userId);
 	}
 
-	setAgentsManageBrians(userId: string, allowed: boolean): Promise<void> {
-		return members.setAgentsManageBrians(this.env.DB, userId, allowed);
+	async setAgentsManageBrians(userId: string, allowed: boolean): Promise<void> {
+		const { changed } = await members.setAgentsManageBrians(this.env.DB, userId, allowed);
+		if (changed) trackUser(this.env, userId, 'agents_manage_subbrians_set', { app, on: allowed });
 	}
 
 	analytics(userId: string): Promise<boolean> {
@@ -209,8 +228,11 @@ export class Account extends WorkerEntrypoint<Env> implements AccountRpc {
 		return done;
 	}
 
-	removeFriend(userId: string, username: string): Promise<Outcome> {
-		return friends.removeFriend(this.env.DB, userId, username);
+	async removeFriend(userId: string, username: string): Promise<Outcome> {
+		const friend = await friends.removeFriend(this.env.DB, userId, username);
+		if (!friend.ok) return friend;
+		if (friend.value.removed) trackUser(this.env, userId, 'friend_removed', { app });
+		return done;
 	}
 
 	readView(userId: string | null, brianId: string | null, path: string): Promise<ReaderView | null> {

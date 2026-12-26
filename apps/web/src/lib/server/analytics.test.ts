@@ -1,4 +1,4 @@
-import { newAnalyticsId, ROUTES, type User } from '@brian/shared';
+import { ENDPOINTS, newAnalyticsId, ROUTES, type User } from '@brian/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** The Worker's surroundings: `row` is the signed-in user, and `background` what waitUntil was given. */
@@ -11,7 +11,8 @@ const { env, background, state } = vi.hoisted(() => {
 });
 vi.mock('cloudflare:workers', () => ({ env, waitUntil: (promise: Promise<unknown>) => void background.push(promise) }));
 
-const { handle } = await import('../../hooks.server.ts');
+const { handle, handleError } = await import('../../hooks.server.ts');
+const { browserOf, deviceOf } = await import('./visitor.ts');
 const { POST: step } = await import('../../routes/start/step/+server.ts');
 
 const sent = vi.fn(async (_url: string, _init: RequestInit) => new Response('{}'));
@@ -26,13 +27,18 @@ interface Visit {
 	response?: Response;
 	isDataRequest?: boolean;
 	body?: BodyInit;
+	/** The address asked for, when it's not the page's own: SvelteKit takes "__data.json" off `event.url`. */
+	requested?: string;
+	/** What Cloudflare adds to a request. */
+	cf?: object;
 }
 
 const html = (status = 200) => new Response('<html>', { status, headers: { 'Content-Type': 'text/html' } });
 
-const eventFor = (path: string, { route = '/', method = 'GET', headers, isDataRequest = false, body }: Visit, user: User | null = null) => {
+const eventFor = (path: string, { route = '/', method = 'GET', headers, isDataRequest = false, body, requested = path, cf }: Visit, user: User | null = null) => {
 	const url = new URL(path, 'https://mybrian.dev');
-	const request = new Request(url, { method, body });
+	const request = new Request(new URL(requested, url), { method, body });
+	Object.assign(request, { cf });
 	// Browsers set these themselves, so Request won't take them: stand in for its headers.
 	Object.defineProperty(request, 'headers', { value: new Headers({ 'Sec-Fetch-Dest': 'document', ...headers }) });
 	return { url, request, route: { id: route }, isDataRequest, cookies: { get: () => 'session' }, locals: { user } } as never;
@@ -75,6 +81,8 @@ describe('page views', () => {
 				app: 'website',
 				route: '/b/[id]/read/[...path]',
 				referrer: 'news.example.org',
+				device: 'computer',
+				browser: 'other',
 				environment: 'prod',
 				$geoip_disable: true,
 				$process_person_profile: false
@@ -102,10 +110,9 @@ describe('page views', () => {
 		expect(sent).not.toHaveBeenCalled();
 	});
 
-	it('leave out redirects, missing pages, data requests, prefetches and scripts', async () => {
+	it('leave out redirects, missing pages, prefetches and scripts', async () => {
 		await visit(null, '/x', { response: html(404) });
 		await visit(null, '/connect', { response: new Response(null, { status: 303 }) });
-		await visit(null, '/', { isDataRequest: true });
 		await visit(null, '/', { headers: { 'Sec-Purpose': 'prefetch;prerender' } });
 		await visit(null, '/', { headers: { 'Sec-Fetch-Dest': 'empty' } });
 		await visit(null, '/account/export', { response: new Response('zip', { headers: { 'Content-Type': 'application/zip' } }) });
@@ -113,8 +120,146 @@ describe('page views', () => {
 	});
 
 	it('know every page of the website', () => {
-		const pages = Object.keys(import.meta.glob('/src/routes/**/+page.svelte')).map((file) => file.slice('/src/routes'.length, -'/+page.svelte'.length) || '/');
+		const routes = (files: object, name: string) => Object.keys(files).map((file) => file.slice('/src/routes'.length, -`/${name}`.length) || '/');
+		const pages = routes(import.meta.glob('/src/routes/**/+page.svelte'), '+page.svelte');
 		expect(pages.sort()).toEqual([...ROUTES].sort());
+		const loaded = routes(import.meta.glob('/src/routes/**/+page.server.ts'), '+page.server.ts');
+		// A page without a load function wouldn't ask the server for anything when its link is clicked.
+		expect(loaded).toEqual(expect.arrayContaining(pages));
+		// The rest only redirect, or answer something else.
+		const others = [...routes(import.meta.glob('/src/routes/**/+server.ts'), '+server.ts'), ...loaded.filter((route) => !pages.includes(route))];
+		expect(others.sort()).toEqual([...ENDPOINTS].sort());
+	});
+
+	it('say what kind of device, browser, country and campaign, and nothing finer', async () => {
+		const { device, browser } = { device: 'phone', browser: 'Safari' };
+		const agent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.1 Mobile/15E148 Safari/604.1';
+		const cf = { country: 'SE', city: 'Uppsala', region: 'Uppsala County', postalCode: '75105' };
+		const [view] = await visit(null, '/?from=reddit&q=secret', { headers: { 'User-Agent': agent }, cf });
+		expect(view.properties).toMatchObject({ device, browser, country: 'SE', from: 'reddit' });
+		expect(JSON.stringify(sent.mock.calls)).not.toMatch(/Uppsala|75105|19[._]1|secret/);
+		sent.mockClear();
+		const [other] = await visit(null, '/?from=annlee', { cf: { country: 'Uppsala' } });
+		expect(other.properties).not.toHaveProperty('from');
+		expect(other.properties).not.toHaveProperty('country');
+	});
+});
+
+describe('clicks within the site', () => {
+	const click = (parts: string, { to = '/about', from = '/', ...options }: Visit & { to?: string; from?: string } = {}) =>
+		visit(null, to, {
+			route: '/about',
+			isDataRequest: true,
+			requested: `${to === '/' ? '' : to}/__data.json?x-sveltekit-invalidated=${parts}`,
+			response: Response.json({ type: 'data', nodes: [] }),
+			...options,
+			headers: { 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Site': 'same-origin', Referer: `https://mybrian.dev${from}`, ...options.headers }
+		});
+
+	it('count once each, without a referring site', async () => {
+		const [view, ...more] = await click('01');
+		expect(more).toEqual([]);
+		expect(view).toMatchObject({ event: 'page_viewed', properties: { route: '/about' } });
+		expect(view.properties).not.toHaveProperty('referrer');
+	});
+
+	it('count after a form that led to another page, but not when the page asks for its own data again', async () => {
+		await click('11', { to: '/about', from: '/about?q=x' });
+		await click('11', { to: '/', from: '/', route: '/' });
+		expect(await events()).toEqual([]);
+		expect(await click('11', { from: '/login' })).toHaveLength(1);
+	});
+
+	it('leave out layouts alone, redirects, errors and requests from elsewhere', async () => {
+		await click('1');
+		await click('10');
+		await click('01', { response: Response.json({ type: 'redirect', location: '/login' }) });
+		await click('01', { response: Response.json({}, { status: 500 }) });
+		await click('01', { headers: { 'Sec-Fetch-Site': 'cross-site' } });
+		await click('01', { headers: { 'Sec-Purpose': 'prefetch' } });
+		expect(await events()).toEqual([]);
+	});
+
+	it('leave the answer to the browser as it was', async () => {
+		state.row = null;
+		const response = Response.json({ type: 'data', nodes: [1] });
+		const event = eventFor('/about', { route: '/about', isDataRequest: true, requested: '/about/__data.json?x-sveltekit-invalidated=01', headers: { 'Sec-Fetch-Site': 'same-origin' } });
+		const answer = await handle({ event, resolve: async () => response });
+		expect(await answer.json()).toEqual({ type: 'data', nodes: [1] });
+	});
+});
+
+describe('kinds of browsers', () => {
+	const chrome = 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0';
+	it.each([
+		[`Mozilla/5.0 (Windows NT 10.0; Win64; x64) ${chrome} Safari/537.36`, 'computer', 'Chrome'],
+		[`Mozilla/5.0 (Windows NT 10.0; Win64; x64) ${chrome} Safari/537.36 Edg/142.0.0.0`, 'computer', 'Edge'],
+		[`Mozilla/5.0 (Linux; Android 16; Pixel 9) ${chrome} Mobile Safari/537.36`, 'phone', 'Chrome'],
+		[`Mozilla/5.0 (Linux; Android 16; SM-S931B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/29.0 Chrome/136.0.0.0 Mobile Safari/537.36`, 'phone', 'Samsung Internet'],
+		[`Mozilla/5.0 (Linux; Android 16; SM-X910) ${chrome} Safari/537.36`, 'tablet', 'Chrome'],
+		['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.1 Safari/605.1.15', 'computer', 'Safari'],
+		['Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/142.0 Mobile/15E148 Safari/604.1', 'tablet', 'Chrome'],
+		['Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0', 'computer', 'Firefox'],
+		['Something/1.0', 'computer', 'other']
+	])('%s', (agent, device, browser) => {
+		expect([deviceOf(agent), browserOf(agent)]).toEqual([device, browser]);
+	});
+});
+
+describe('trouble', () => {
+	const agent = { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0' };
+	const failing = async (error: unknown, kind: 'unknown' | 'http', { path = '/notes/salary.md', route = '/notes/[...path]', headers = {}, user = null as User | null } = {}): Promise<any[]> => {
+		state.row = user;
+		const event = eventFor(path, { route, headers: { ...agent, ...headers } });
+		const resolve = async () => {
+			handleError({ kind, error, event } as never);
+			return html(kind === 'http' ? (error as { status: number }).status : 500);
+		};
+		await handle({ event, resolve });
+		return events();
+	};
+
+	it('sends an error page as the kind of page and the status', async () => {
+		const [shown, ...more] = await failing({ status: 404 }, 'http');
+		expect(more).toEqual([]);
+		expect(shown).toMatchObject({ event: 'error_page_shown', properties: { route: '/notes/[...path]', status: 404, $process_person_profile: false } });
+		sent.mockClear();
+		const [missing] = await failing({ status: 404 }, 'http', { path: '/salary', route: null as never });
+		expect(missing.properties).toMatchObject({ route: 'unknown', status: 404 });
+		expect(JSON.stringify(sent.mock.calls)).not.toContain('salary');
+	});
+
+	it('leaves out bots, and addresses only scanners ask for', async () => {
+		await failing({ status: 404 }, 'http', { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1)' } });
+		for (const path of ['/wp-login.php', '/.env', '/.git/config', '/backup.sql', '/vendor/phpunit']) await failing({ status: 404 }, 'http', { path });
+		expect(await events()).toEqual([]);
+	});
+
+	it('sends a crash without what it says, and logs all of it for Issues', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const user = ann();
+		const sentNow = await failing(new TypeError('salary.md broke', { cause: new Error('the cause') }), 'unknown', { user });
+		expect(sentNow.map((e) => e.event).sort()).toEqual(['$exception', 'error_page_shown']);
+		const crash = sentNow.find((e) => e.event === '$exception');
+		expect(crash.properties).toMatchObject({ app: 'website', part: '/notes/[...path]', $exception_list: [{ type: 'TypeError', value: 'in /notes/[...path]', stacktrace: { frames: [{ filename: 'analytics.test.ts' }] } }] });
+		expect(JSON.stringify(sent.mock.calls)).not.toMatch(/salary|cause/);
+		expect(JSON.stringify(sent.mock.calls)).not.toContain(user.analyticsId);
+		expect(logged.mock.calls.map(([line]) => String(line).split('\n')[0])).toEqual(['TypeError: salary.md broke', 'Error: the cause']);
+	});
+
+	it('sends nothing for someone who turned usage events off, or when it could not be told', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		expect(await failing(new Error('x'), 'unknown', { user: { ...ann(), analyticsId: null } })).toEqual([]);
+		// The database is down, so who it is isn't known: `locals.who` was never set.
+		handleError({ kind: 'unknown', error: new Error('down'), event: eventFor('/account', { route: '/account' }) } as never);
+		expect(await events()).toEqual([]);
+	});
+
+	it('sends a slow request as the kind of page and roughly how slow', async () => {
+		const now = vi.spyOn(Date, 'now').mockReturnValueOnce(1e12).mockReturnValue(1e12 + 6000);
+		await visit(null, '/account', { route: '/account', method: 'POST' });
+		now.mockRestore();
+		expect((await events()).map((e) => [e.event, e.properties.part, e.properties.milliseconds])).toEqual([['slow_request', '/account', '5000-9999']]);
 	});
 });
 

@@ -1,4 +1,4 @@
-import { buildEvent, capture, EVENTS, newAnalyticsId, ROUTES, type EventFields, type EventName, type Who } from '@brian/shared';
+import { ANONYMOUS, buildEvent, capture, captureAll, crashOf, EVENTS, newAnalyticsId, ROUTES, type EventFields, type EventName, type Who } from '@brian/shared';
 import { env } from 'cloudflare:workers';
 import { describe, expect, it, vi } from 'vitest';
 import { fakePostHog } from './posthog';
@@ -27,6 +27,14 @@ const PRIVATE = {
 	error: 'No page at "salary.md".'
 };
 
+/** An error that holds `value` everywhere it can: also as lines of its message that look like a stack. */
+function hostile(value: string): Error {
+	const line = `\n    at ${value} (${value}.js:12:34)\n    at ${value}.js:12:34\n    at read (${value}:1:2)`;
+	const error = Object.assign(new TypeError(`${value}${line}\n${value}`, { cause: new Error(value) }), { code: value, path: value });
+	error.name = value;
+	return error;
+}
+
 describe('what may be sent', () => {
 	it('drops events and fields that are not on the list', () => {
 		expect(build(someone(), 'page_read', { app: 'Claude' })).toBeNull();
@@ -40,7 +48,7 @@ describe('what may be sent', () => {
 			const fields = [...Object.keys(EVENTS[event]), 'app', '$ip', 'path', 'distinct_id', '$set'];
 			for (const [kind, value] of Object.entries(PRIVATE)) {
 				// On its own, inside something longer, and inside structures.
-				for (const passed of [value, `Claude ${value}`, `obsidian/${value}`, `https://example.com/${value}`, [value], { value }]) {
+				for (const passed of [value, `Claude ${value}`, `obsidian/${value}`, `https://example.com/${value}`, `0.2.5 ${value}`, [value], { value }, { error: hostile(value), part: value }, hostile(value)]) {
 					const built = build(someone(), event, Object.fromEntries(fields.map((f) => [f, passed])));
 					expect(JSON.stringify(built), `${kind} in ${event}`).not.toContain(value);
 				}
@@ -80,6 +88,26 @@ describe('what may be sent', () => {
 		expect(route('/notes/salary.md')).toBeUndefined();
 	});
 
+	it('sends amounts as rough sizes', () => {
+		const sizes = (event: EventName, field: string, values: unknown[]) => values.map((v) => build(someone(), event, { app: 'Claude', [field]: v })!.properties[field]);
+		expect(sizes('notes_searched', 'hits', [0, 1, 2, 5, 6, 20, 21, 4000])).toEqual(['0', '1', '2-5', '2-5', '6-20', '6-20', '21+', '21+']);
+		expect(sizes('page_saved', 'characters', [0, 999, 1000, 99_999, 100_000])).toEqual(['0-999', '0-999', '1000-4999', '20000-99999', '100000+']);
+		expect(sizes('obsidian_connection_ended', 'minutes', [0.4, 1, 59.9, 1000])).toEqual(['0', '1-9', '10-59', '720+']);
+		expect(sizes('account_size', 'pages', [-1, Number.NaN, Infinity, '12', null, undefined])).toEqual(Array(6).fill(undefined));
+		expect(sizes('work_started', 'calls_last_time', [0, 1, 3])).toEqual([undefined, '1', '2-4']);
+	});
+
+	it('sends a campaign, country and plugin version only when it is a real one', () => {
+		const field = (event: EventName, name: string, value: unknown) => build(null, event, { app: 'website', [name]: value })!.properties[name];
+		expect(field('page_viewed', 'from', 'reddit')).toBe('reddit');
+		for (const other of ['Reddit', 'reddit ', 'annlee', '', null]) expect(field('page_viewed', 'from', other)).toBeUndefined();
+		expect(field('page_viewed', 'country', 'SE')).toBe('SE');
+		for (const other of ['se', 'SWE', 'XX', 'T1', 'Stockholm', undefined]) expect(field('page_viewed', 'country', other)).toBeUndefined();
+		expect(field('obsidian_active', 'plugin_version', '0.2.5')).toBe('0.2.5');
+		expect(field('obsidian_active', 'plugin_version', null)).toBe('0.2.4 or older');
+		for (const other of ['0.2', '0.2.5-ann', '0.2.5\nann', '2026.12.1234', undefined]) expect(field('obsidian_active', 'plugin_version', other)).toBeUndefined();
+	});
+
 	it('takes only sensible numbers', () => {
 		const days = (value: unknown) => build(someone(), 'app_disconnected', { app: 'Claude', days_connected: value })!.properties.days_connected;
 		expect(days(3.4)).toBe(3);
@@ -94,6 +122,50 @@ describe('what may be sent', () => {
 			expect(properties('http://localhost:5173').environment).toBe('local');
 			expect(properties(PROD)).not.toHaveProperty('$ip');
 		}
+	});
+});
+
+describe('crashes', () => {
+	const at = (stack: string, message = '', name = 'Error') => crashOf(Object.assign(new Error(message), { name, stack }));
+
+	it('send the kind of error, the part and the line, in the format PostHog groups errors by', () => {
+		const error = Object.assign(new TypeError('salary.md is not iterable'), {
+			stack: 'TypeError: salary.md is not iterable\n    at Vault.read (file:///home/ann/index.js:120:14)\n    at async load (index.js:7:1)'
+		});
+		expect(build(null, '$exception', { app: 'Claude', part: 'read_page', $exception_list: { error, part: 'read_page' } })!.properties).toEqual({
+			app: 'Claude',
+			environment: 'prod',
+			$geoip_disable: true,
+			$process_person_profile: false,
+			part: 'read_page',
+			$exception_level: 'error',
+			$exception_list: [
+				{
+					type: 'TypeError',
+					value: 'in read_page',
+					mechanism: { type: 'generic', handled: false, synthetic: false },
+					stacktrace: { type: 'raw', frames: [{ platform: 'node:javascript', filename: 'index.js', function: 'Vault.read', lineno: 120, colno: 14, in_app: true }] }
+				}
+			]
+		});
+	});
+
+	it('finds the line of a real error', () => {
+		expect(crashOf(new RangeError('x'))).toMatchObject({ type: 'RangeError', at: { file: 'analytics.test.ts', line: expect.any(Number) } });
+	});
+
+	it('read nothing out of the message, even when it looks like a stack', () => {
+		const fake = 'oh\n    at salary (diary.js:1:2)';
+		expect(at(`Error: ${fake}\n    at real (index.js:3:4)`, fake)).toEqual({ type: 'Error', at: { file: 'index.js', line: 3, column: 4, function: 'real' } });
+		expect(at(`Error: ${fake}`, fake)).toEqual({ type: 'Error' });
+		// The message changed since the stack was made: it can't be told where the stack starts.
+		expect(at(`Error: ${fake}`, 'other')).toEqual({ type: 'Error' });
+		expect(at(`Error: ${fake}`)).toEqual({ type: 'Error' });
+	});
+
+	it('name only errors we know, and cope with anything thrown', () => {
+		expect(at('', '', 'SalaryError').type).toBe('Error');
+		for (const thrown of ['salary', null, undefined, 7, { message: 'salary' }]) expect(crashOf(thrown)).toEqual({ type: 'Error' });
 	});
 });
 
@@ -113,7 +185,10 @@ describe('who it is about', () => {
 
 	it('never ties page views, sign-ins or a deleted account to a person, even when one is passed', () => {
 		const who = someone();
-		for (const event of ['page_viewed', 'sign_in_started', 'sign_in_failed', 'account_deleted']) {
+		expect([...ANONYMOUS].sort()).toEqual(
+			['$exception', 'account_deleted', 'app_connection_failed', 'daily_run', 'error_page_shown', 'page_viewed', 'public_subbrian_read', 'sign_in_failed', 'sign_in_started', 'slow_request'].sort()
+		);
+		for (const event of ANONYMOUS) {
 			const [one, two] = [1, 2].map(() => build(who, event, { app: 'website' })!);
 			expect(JSON.stringify(one)).not.toContain(who!.analyticsId!);
 			expect(one.distinct_id).not.toBe(two.distinct_id);
@@ -126,8 +201,21 @@ describe('who it is about', () => {
 	});
 });
 
+describe('sending several', () => {
+	it('makes one request, and none when there is nothing to send', async () => {
+		const { sent, events } = fakePostHog();
+		const who = someone();
+		await captureAll(env, PROD, who, [['about_me_updated', { app: 'Claude' }], ['work_started', { app: 'Claude', calls_last_time: 3 }]]);
+		expect(sent).toHaveLength(1);
+		expect(events('work_started')).toHaveLength(1);
+		await captureAll(env, PROD, who, []);
+		await captureAll(env, PROD, { analyticsId: null }, [['about_me_updated', { app: 'Claude' }]]);
+		expect(sent).toHaveLength(1);
+	});
+});
+
 describe('sending', () => {
-	const send = (config: Parameters<typeof capture>[0]) => capture(config, PROD, null, 'page_viewed', { app: 'website', route: '/', referrer: null });
+	const send = (config: Parameters<typeof capture>[0]) => capture(config, PROD, null, 'page_viewed', { app: 'website', route: '/', referrer: null, from: null, device: 'phone', browser: 'Safari' });
 
 	it('posts the event to the EU cloud', async () => {
 		const { sent } = fakePostHog();
@@ -143,7 +231,7 @@ describe('sending', () => {
 					distinct_id: expect.any(String),
 					uuid: expect.any(String),
 					timestamp: expect.any(String),
-					properties: { app: 'website', route: '/', environment: 'prod', $geoip_disable: true, $process_person_profile: false }
+					properties: { app: 'website', route: '/', device: 'phone', browser: 'Safari', environment: 'prod', $geoip_disable: true, $process_person_profile: false }
 				}
 			]
 		});

@@ -1,3 +1,5 @@
+import type { Failure } from './analytics-events';
+
 /** A member's role in a subbrian. Each brian has exactly one owner. */
 export type Role = 'owner' | 'editor' | 'viewer';
 /** private: invite only, even to see it. public: anyone can join as a viewer. */
@@ -58,5 +60,5 @@ export type BrianView =
 	| { member: true; brian: BrianSummary; members: Member[]; invites: SentInvite[] }
 	| { member: false; brian: { id: string; name: string; visibility: 'public' } };
 
-/** Result of a membership change. `message` is safe to show the user. */
-export type Outcome<T = undefined> = { ok: true; value: T } | { ok: false; message: string };
+/** Result of a membership change. `message` is safe to show the user; `code` is for usage events. */
+export type Outcome<T = undefined> = { ok: true; value: T } | { ok: false; message: string; code?: Failure };

@@ -1,7 +1,7 @@
-import { LAYOUT_HEADER, LEGACY_FOLDER, SUBBRIANS, SUBBRIANS_DIR, subbrianDir } from '@brian/shared/folders';
+import { LAYOUT_HEADER, LEGACY_FOLDER, PLUGIN_HEADER, SUBBRIANS, SUBBRIANS_DIR, subbrianDir } from '@brian/shared/folders';
 import { LIMITS } from '@brian/shared/limits';
 import { BrianSync, foldPath, numbered, repairPath, type Connect, type SyncBrian, type SyncSession, type SyncStatus } from '@brian/sync';
-import { App, Notice, Plugin, PluginSettingTab, requestUrl, Setting, TAbstractFile, TFile, TFolder } from 'obsidian';
+import { App, Notice, Platform, Plugin, PluginSettingTab, requestUrl, Setting, TAbstractFile, TFile, TFolder } from 'obsidian';
 import { finishSignIn, refresh, register, SignedOut, startSignIn, type PendingSignIn, type Tokens } from './auth';
 import { VaultFiles } from './files';
 import { cannotInstall, otherSyncTool } from './guards';
@@ -328,6 +328,11 @@ export default class BrianPlugin extends Plugin {
 		}
 	}
 
+	/** What Brian counts Obsidian's use by: the plugin's version and the kind of device, "0.2.5 phone". */
+	private about(): string {
+		return `${this.manifest.version} ${Platform.isPhone ? 'phone' : Platform.isTablet ? 'tablet' : 'computer'}`;
+	}
+
 	/** An authorized POST to Brian, refreshing the token once if Brian says it's stale. */
 	private async post(path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> | null }> {
 		let used = '';
@@ -336,7 +341,7 @@ export default class BrianPlugin extends Plugin {
 			return requestUrl({
 				url: `${this.settings.server}${path}`,
 				method: 'POST',
-				headers: { Authorization: `Bearer ${used}`, [LAYOUT_HEADER]: SUBBRIANS },
+				headers: { Authorization: `Bearer ${used}`, [LAYOUT_HEADER]: SUBBRIANS, [PLUGIN_HEADER]: this.about() },
 				...(body === undefined ? {} : { contentType: 'application/json', body: JSON.stringify(body) }),
 				throw: false
 			});

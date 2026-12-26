@@ -1,5 +1,7 @@
 import {
 	type BrianAction,
+	type Failure,
+	failureOf,
 	isValidName,
 	LIMITS,
 	NAME_RULES,
@@ -32,7 +34,7 @@ import type { Vault } from '../vault/vault';
 export type Bindings = Pick<Env, 'DB' | 'VAULT' | 'BASE_URL'>;
 
 const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
-const no = (message: string): { ok: false; message: string } => ({ ok: false, message });
+const no = (message: string, code: Failure = 'invalid'): { ok: false; message: string; code: Failure } => ({ ok: false, message, code });
 const done: Outcome = { ok: true, value: undefined };
 
 const NOT_FOUND = 'No such subbrian.';
@@ -62,6 +64,11 @@ interface Logged {
 	target?: string | null;
 	role?: string | null;
 	from?: string | null;
+}
+
+/** What a change that may have been one already returns, so that only real changes are counted. */
+interface Changed {
+	changed: boolean;
 }
 
 /** Records a change to a brian (see migrations/0008_activity.sql). A failure here never fails the change. */
@@ -159,9 +166,9 @@ async function roomForAnother(db: D1Database, userId: string): Promise<boolean> 
 
 /** Adds a membership with a free folder name. */
 async function insertMember(env: Bindings, brian: { id: string; name: string }, userId: string, role: Role): Promise<Outcome<string>> {
-	if (!(await roomForAnother(env.DB, userId))) return no(`A Brian can hold at most ${LIMITS.sharedBriansPerUser} subbrians.`);
+	if (!(await roomForAnother(env.DB, userId))) return no(`A Brian can hold at most ${LIMITS.sharedBriansPerUser} subbrians.`, 'full');
 	const mount = await pickMount(env, userId, brian.name);
-	if (!mount) return no(`No free folder name for this subbrian. Choose a username first, or free up folders in ${SUBBRIANS_DIR}.`);
+	if (!mount) return no(`No free folder name for this subbrian. Choose a username first, or free up folders in ${SUBBRIANS_DIR}.`, 'full');
 	try {
 		// Only into a brian that's live: one deleted meanwhile (while the folder name was chosen) takes no one.
 		const added = await env.DB.prepare(
@@ -170,9 +177,9 @@ async function insertMember(env: Bindings, brian: { id: string; name: string }, 
 		)
 			.bind(brian.id, userId, role, mount)
 			.run();
-		if (!added.meta.changes) return no(NOT_FOUND);
+		if (!added.meta.changes) return no(NOT_FOUND, 'not_found');
 	} catch (error) {
-		if (String(error).includes('UNIQUE')) return no('Already a member, or the folder name was just taken. Try again.');
+		if (String(error).includes('UNIQUE')) return no('Already a member, or the folder name was just taken. Try again.', 'exists');
 		throw error;
 	}
 	return ok(mount);
@@ -182,7 +189,7 @@ export async function createBrian(env: Bindings, userId: string, input: string, 
 	const name = normalizeName(input);
 	if (!isValidName(name)) return no(`Subbrian names are ${NAME_RULES}`);
 	if (visibility !== 'private' && visibility !== 'public') return no('Unknown visibility.');
-	if (!(await usernameOf(env.DB, userId))) return no('Choose a username first.');
+	if (!(await usernameOf(env.DB, userId))) return no('Choose a username first.', 'not_set_up');
 	// Brians in the trash count too: restoring one must never take a user past the limit.
 	const owned = await env.DB.prepare(
 		`SELECT (SELECT COUNT(*) FROM members WHERE user_id = ?1 AND role = 'owner')
@@ -191,7 +198,7 @@ export async function createBrian(env: Bindings, userId: string, input: string, 
 		.bind(userId)
 		.first<number>('n');
 	if ((owned ?? 0) >= LIMITS.ownedBriansPerUser) {
-		return no(`You can own at most ${LIMITS.ownedBriansPerUser} subbrians, counting the ones in the trash. Delete one you don't need first.`);
+		return no(`You can own at most ${LIMITS.ownedBriansPerUser} subbrians, counting the ones in the trash. Delete one you don't need first.`, 'full');
 	}
 	const id = `b_${crypto.randomUUID()}`;
 	await env.DB.prepare('INSERT INTO brians (id, name, visibility) VALUES (?, ?, ?)').bind(id, name, visibility).run();
@@ -259,14 +266,14 @@ export async function readableBrian(
 	return brian ? { ...brian, visibility: 'public', role: null } : null;
 }
 
-export async function setVisibility(db: D1Database, userId: string, brianId: string, visibility: Visibility, source = WEBSITE): Promise<Outcome> {
+export async function setVisibility(db: D1Database, userId: string, brianId: string, visibility: Visibility, source = WEBSITE): Promise<Outcome<Changed>> {
 	if (visibility !== 'private' && visibility !== 'public') return no('Unknown visibility.');
 	const mine = await owned(db, userId, brianId);
-	if (!mine) return no(NOT_FOUND);
-	if (mine.visibility === visibility) return done;
+	if (!mine) return no(NOT_FOUND, 'not_found');
+	if (mine.visibility === visibility) return ok({ changed: false });
 	await db.prepare('UPDATE brians SET visibility = ? WHERE id = ?').bind(visibility, brianId).run();
 	await log(db, brianId, userId, source, 'brian.visibility', { role: visibility, from: mine.visibility });
-	return done;
+	return ok({ changed: true });
 }
 
 /** How an invitation went out and the role it gives, for usage events. */
@@ -285,13 +292,13 @@ const isMemberRole = (role: string): role is 'editor' | 'viewer' => role === 'ed
 export async function invite(env: Bindings, userId: string, brianId: string, who: string, role: string, source = WEBSITE): Promise<Outcome<Invited>> {
 	const db = env.DB;
 	if (!isMemberRole(role)) return no('Members are editors or viewers.');
-	if (!(await owned(db, userId, brianId))) return no(NOT_FOUND);
+	if (!(await owned(db, userId, brianId))) return no(NOT_FOUND, 'not_found');
 	const open = await db
 		.prepare('SELECT (SELECT COUNT(*) FROM invites WHERE brian_id = ?1) + (SELECT COUNT(*) FROM email_invites WHERE brian_id = ?1) AS n')
 		.bind(brianId)
 		.first<number>('n');
 	if ((open ?? 0) >= LIMITS.openInvitesPerBrian) {
-		return no(`A subbrian can have at most ${LIMITS.openInvitesPerBrian} invitations waiting for an answer. Take some back first.`);
+		return no(`A subbrian can have at most ${LIMITS.openInvitesPerBrian} invitations waiting for an answer. Take some back first.`, 'full');
 	}
 	const input = who.trim();
 	if (input.includes('@')) {
@@ -308,12 +315,12 @@ export async function invite(env: Bindings, userId: string, brianId: string, who
 			.prepare('INSERT INTO email_invites (brian_id, email, role, invited_by) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING')
 			.bind(brianId, email, role, userId)
 			.run();
-		if (!sent.meta.changes) return no(`${email} is already invited.`);
+		if (!sent.meta.changes) return no(`${email} is already invited.`, 'exists');
 		await log(db, brianId, userId, source, 'brian.invite', { target: email, role });
 		return ok('email');
 	}
 	const user = await userByUsername(db, input);
-	if (!user) return no(`Nobody has the username ${normalizeName(input)}. To invite someone without an account, use their email address.`);
+	if (!user) return no(`Nobody has the username ${normalizeName(input)}. To invite someone without an account, use their email address.`, 'not_found');
 	const sent = await inviteUser(db, userId, brianId, user.id, user.username, role, null);
 	if (sent.ok) await log(db, brianId, userId, source, 'brian.invite', { targetUser: user.id, target: user.username, role });
 	return sent;
@@ -330,23 +337,23 @@ async function inviteUser(
 	email: string | null
 ): Promise<Outcome<Invited>> {
 	if (userId === ownerId) return no("That's you.");
-	if (await membership(db, userId, brianId)) return no(`${shown} is already a member.`);
+	if (await membership(db, userId, brianId)) return no(`${shown} is already a member.`, 'exists');
 	try {
 		await db
 			.prepare('INSERT INTO invites (brian_id, user_id, role, invited_by, email) VALUES (?, ?, ?, ?, ?)')
 			.bind(brianId, userId, role, ownerId, email)
 			.run();
 	} catch (error) {
-		if (String(error).includes('UNIQUE')) return no(`${shown} is already invited.`);
+		if (String(error).includes('UNIQUE')) return no(`${shown} is already invited.`, 'exists');
 		throw error;
 	}
 	return ok('account');
 }
 
 /** The owner takes back an invitation that hasn't been answered, by username or by the email address invited. */
-export async function cancelInvite(env: Bindings, userId: string, brianId: string, who: string, source = WEBSITE): Promise<Outcome> {
+export async function cancelInvite(env: Bindings, userId: string, brianId: string, who: string, source = WEBSITE): Promise<Outcome<Changed>> {
 	const db = env.DB;
-	if (!(await owned(db, userId, brianId))) return no(NOT_FOUND);
+	if (!(await owned(db, userId, brianId))) return no(NOT_FOUND, 'not_found');
 	const input = who.trim();
 	if (input.includes('@')) {
 		const email = input.toLowerCase();
@@ -360,12 +367,12 @@ export async function cancelInvite(env: Bindings, userId: string, brianId: strin
 		]);
 		const role = held.results[0]?.role ?? sent.results[0]?.role;
 		if (role) await log(db, brianId, userId, source, 'brian.uninvite', { target: email, role });
-	} else {
-		const user = await userByUsername(db, input);
-		const taken = user && (await db.prepare('DELETE FROM invites WHERE brian_id = ? AND user_id = ? RETURNING role').bind(brianId, user.id).first<string>('role'));
-		if (user && taken) await log(db, brianId, userId, source, 'brian.uninvite', { targetUser: user.id, target: user.username, role: taken });
+		return ok({ changed: Boolean(role) });
 	}
-	return done;
+	const user = await userByUsername(db, input);
+	const taken = user && (await db.prepare('DELETE FROM invites WHERE brian_id = ? AND user_id = ? RETURNING role').bind(brianId, user.id).first<string>('role'));
+	if (user && taken) await log(db, brianId, userId, source, 'brian.uninvite', { targetUser: user.id, target: user.username, role: taken });
+	return ok({ changed: Boolean(taken) });
 }
 
 /**
@@ -412,7 +419,7 @@ export async function acceptInvite(env: Bindings, userId: string, brianId: strin
 		)
 		.bind(userId, brianId)
 		.first<{ id: string; name: string; role: 'editor' | 'viewer'; email: string | null }>();
-	if (!pending) return no('This invitation is no longer open.');
+	if (!pending) return no('This invitation is no longer open.', 'not_found');
 	const invite: InviteKind = { by: pending.email ? 'email' : 'username', role: pending.role };
 	const existing = await membership(db, userId, brianId);
 	if (existing) {
@@ -442,37 +449,37 @@ export async function declineInvite(env: Bindings, userId: string, brianId: stri
 	return ok(declined && { by: declined.email ? 'email' : 'username', role: declined.role });
 }
 
-export async function setRole(env: Bindings, userId: string, brianId: string, username: string, role: string, source = WEBSITE): Promise<Outcome> {
+export async function setRole(env: Bindings, userId: string, brianId: string, username: string, role: string, source = WEBSITE): Promise<Outcome<Changed>> {
 	const db = env.DB;
 	if (!isMemberRole(role)) return no('Members are editors or viewers.');
-	if (!(await owned(db, userId, brianId))) return no(NOT_FOUND);
+	if (!(await owned(db, userId, brianId))) return no(NOT_FOUND, 'not_found');
 	const user = await userByUsername(db, username);
-	if (!user || user.id === userId) return no(`${normalizeName(username)} isn't a member you can change.`);
+	if (!user || user.id === userId) return no(`${normalizeName(username)} isn't a member you can change.`, 'not_found');
 	const before = await db
 		.prepare(`SELECT role FROM members WHERE brian_id = ? AND user_id = ? AND role != 'owner'`)
 		.bind(brianId, user.id)
 		.first<Role>('role');
-	if (!before) return no(`${user.username} isn't a member.`);
+	if (!before) return no(`${user.username} isn't a member.`, 'not_found');
 	const result = await db
 		.prepare(`UPDATE members SET role = ? WHERE brian_id = ? AND user_id = ? AND role != 'owner'`)
 		.bind(role, brianId, user.id)
 		.run();
-	if (!result.meta.changes) return no(`${user.username} isn't a member.`);
+	if (!result.meta.changes) return no(`${user.username} isn't a member.`, 'not_found');
 	if (before !== role) await log(db, brianId, userId, source, 'brian.role', { targetUser: user.id, target: user.username, role, from: before });
 	await kick(env, brianId, user.id);
-	return done;
+	return ok({ changed: before !== role });
 }
 
 export async function removeMember(env: Bindings, userId: string, brianId: string, username: string, source = WEBSITE): Promise<Outcome> {
 	const db = env.DB;
-	if (!(await owned(db, userId, brianId))) return no(NOT_FOUND);
+	if (!(await owned(db, userId, brianId))) return no(NOT_FOUND, 'not_found');
 	const user = await userByUsername(db, username);
-	if (!user || user.id === userId) return no(`${normalizeName(username)} isn't a member you can remove.`);
+	if (!user || user.id === userId) return no(`${normalizeName(username)} isn't a member you can remove.`, 'not_found');
 	const removed = await db
 		.prepare(`DELETE FROM members WHERE brian_id = ? AND user_id = ? AND role != 'owner' RETURNING role`)
 		.bind(brianId, user.id)
 		.first<Role>('role');
-	if (!removed) return no(`${user.username} isn't a member.`);
+	if (!removed) return no(`${user.username} isn't a member.`, 'not_found');
 	await log(db, brianId, userId, source, 'brian.remove', { targetUser: user.id, target: user.username, from: removed });
 	await kick(env, brianId, user.id);
 	return done;
@@ -483,7 +490,7 @@ export async function join(env: Bindings, userId: string, brianId: string, sourc
 	const brian = await env.DB.prepare(`SELECT id, name FROM brians WHERE id = ? AND visibility = 'public' AND deleted_at IS NULL`)
 		.bind(brianId)
 		.first<{ id: string; name: string }>();
-	if (!brian) return no(NOT_FOUND);
+	if (!brian) return no(NOT_FOUND, 'not_found');
 	const existing = await membership(env.DB, userId, brianId);
 	if (existing) return ok({ ...existing, joined: false });
 	const joined = await insertMember(env, brian, userId, 'viewer');
@@ -497,8 +504,8 @@ export async function join(env: Bindings, userId: string, brianId: string, sourc
 export async function leave(env: Bindings, userId: string, brianId: string, source = WEBSITE): Promise<Outcome> {
 	const db = env.DB;
 	const mine = await membership(db, userId, brianId);
-	if (!mine) return no(NOT_FOUND);
-	if (mine.role === 'owner') return no("Owners can't leave their own subbrian. Delete it instead.");
+	if (!mine) return no(NOT_FOUND, 'not_found');
+	if (mine.role === 'owner') return no("Owners can't leave their own subbrian. Delete it instead.", 'no_access');
 	await db.prepare('DELETE FROM members WHERE brian_id = ? AND user_id = ?').bind(brianId, userId).run();
 	await log(db, brianId, userId, source, 'brian.leave', { from: mine.role });
 	await kick(env, brianId, userId);
@@ -511,20 +518,20 @@ export async function leave(env: Bindings, userId: string, brianId: string, sour
  * name for everyone. The owner's own folder must be free, or nothing changes; a member whose
  * subbrians/<name>/ is taken in their Brian gets the next free name (<name>-2, …). Members' devices are
  * told at once, so Obsidian moves the folder; agents find it there on their next call. Returns the
- * owner's new folder (the new name).
+ * owner's new folder (the new name), and whether the name changed.
  */
-export async function renameBrian(env: Bindings, userId: string, brianId: string, input: string, source = WEBSITE): Promise<Outcome<string>> {
+export async function renameBrian(env: Bindings, userId: string, brianId: string, input: string, source = WEBSITE): Promise<Outcome<Changed & { name: string }>> {
 	const mine = await membership(env.DB, userId, brianId);
-	if (!mine) return no(NOT_FOUND);
-	if (mine.role !== 'owner') return no(`Only the owner of "${mine.name}" can rename it.`);
+	if (!mine) return no(NOT_FOUND, 'not_found');
+	if (mine.role !== 'owner') return no(`Only the owner of "${mine.name}" can rename it.`, 'no_access');
 	const name = normalizeName(input);
 	if (!isValidName(name)) return no(`Subbrian names are ${NAME_RULES}`);
-	if (name === mine.name && name === mine.mount) return ok(name);
+	if (name === mine.name && name === mine.mount) return ok({ name, changed: false });
 	if (name !== mine.mount) {
-		if (name === (await usernameOf(env.DB, userId))) return no('That folder is where your agents keep their notes.');
-		if ((await membershipsOf(env.DB, userId)).some((m) => m.mount === name)) return no('Another subbrian already has that folder.');
+		if (name === (await usernameOf(env.DB, userId))) return no('That folder is where your agents keep their notes.', 'exists');
+		if ((await membershipsOf(env.DB, userId)).some((m) => m.mount === name)) return no('Another subbrian already has that folder.', 'exists');
 		const { folders, files } = await (await personalVault(env, userId)).list(subbrianDir(name));
-		if (folders.length || files.length) return no(`${subbrianDir(name)} already holds notes of your own.`);
+		if (folders.length || files.length) return no(`${subbrianDir(name)} already holds notes of your own.`, 'exists');
 	}
 	try {
 		await env.DB.batch([
@@ -532,7 +539,7 @@ export async function renameBrian(env: Bindings, userId: string, brianId: string
 			env.DB.prepare('UPDATE brians SET name = ? WHERE id = ?').bind(name, brianId)
 		]);
 	} catch (error) {
-		if (String(error).includes('UNIQUE')) return no('Another subbrian already has that folder.');
+		if (String(error).includes('UNIQUE')) return no('Another subbrian already has that folder.', 'exists');
 		throw error;
 	}
 	if (mine.name !== name) await log(env.DB, brianId, userId, source, 'brian.rename', { target: name, from: mine.name });
@@ -557,7 +564,7 @@ export async function renameBrian(env: Bindings, userId: string, brianId: string
 			logEvent('error', 'brian.rename.member_failed', { brianId, userId: member.user_id, reason: reason(error) });
 		}
 	}
-	return ok(name);
+	return ok({ name, changed: name !== mine.name });
 }
 
 /**
@@ -619,7 +626,7 @@ const now = () => Math.floor(Date.now() / 1000);
 export async function deleteBrian(env: Bindings, userId: string, brianId: string, source = WEBSITE): Promise<Outcome<BrianSummary>> {
 	const db = env.DB;
 	const mine = await owned(db, userId, brianId);
-	if (!mine) return no(NOT_FOUND);
+	if (!mine) return no(NOT_FOUND, 'not_found');
 	const members = (await db.prepare('SELECT user_id FROM members WHERE brian_id = ?').bind(brianId).all<{ user_id: string }>()).results;
 	await db.batch([
 		db.prepare('DELETE FROM deleted_members WHERE brian_id = ?').bind(brianId),
@@ -655,19 +662,19 @@ export async function deletedBrians(db: D1Database, userId: string): Promise<Del
 export async function restoreBrian(env: Bindings, userId: string, brianId: string, source = WEBSITE): Promise<Outcome<BrianSummary>> {
 	const db = env.DB;
 	const trashed = (await deletedBrians(db, userId)).find((b) => b.id === brianId);
-	if (!trashed) return no('No such subbrian in your trash.');
+	if (!trashed) return no('No such subbrian in your trash.', 'not_found');
 	// Out of the trash first, and only while it's still in time: the purge never takes a live brian.
 	const back = await db
 		.prepare('UPDATE brians SET deleted_at = NULL WHERE id = ? AND deleted_at > ?')
 		.bind(brianId, now() - LIMITS.trashDays * DAY)
 		.run();
-	if (!back.meta.changes) return no('No such subbrian in your trash.');
+	if (!back.meta.changes) return no('No such subbrian in your trash.', 'not_found');
 	const rows = (
 		await db.prepare('SELECT user_id, role, mount FROM deleted_members WHERE brian_id = ?').bind(brianId).all<{ user_id: string; role: Role; mount: string }>()
 	).results;
 	// The owner first: if they have no room, it goes back in the trash as it was.
 	const owner = await insertMember(env, { id: brianId, name: rows.find((r) => r.role === 'owner')?.mount ?? trashed.name }, userId, 'owner').catch(
-		(error: Error) => no(error.message)
+		(error: Error) => no(error.message, failureOf(error) ?? 'other')
 	);
 	if (!owner.ok) {
 		await db.prepare('UPDATE brians SET deleted_at = ? WHERE id = ?').bind(trashed.deletedAt, brianId).run();
@@ -743,8 +750,9 @@ export async function agentsManageBrians(db: D1Database, userId: string): Promis
 	return (await db.prepare('SELECT agents_manage_brians FROM users WHERE id = ?').bind(userId).first<number>('agents_manage_brians')) === 1;
 }
 
-export async function setAgentsManageBrians(db: D1Database, userId: string, allowed: boolean): Promise<void> {
-	await db.prepare('UPDATE users SET agents_manage_brians = ? WHERE id = ?').bind(allowed ? 1 : 0, userId).run();
+export async function setAgentsManageBrians(db: D1Database, userId: string, allowed: boolean): Promise<Changed> {
+	const set = await db.prepare('UPDATE users SET agents_manage_brians = ?1 WHERE id = ?2 AND agents_manage_brians != ?1').bind(allowed ? 1 : 0, userId).run();
+	return { changed: set.meta.changes > 0 };
 }
 
 /**

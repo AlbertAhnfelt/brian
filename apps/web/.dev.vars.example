@@ -14,5 +14,6 @@ APPLE_PRIVATE_KEY=
 ALLOWED_EMAILS=
 
 # Usage events (packages/shared/src/analytics.ts): the PostHog project key ("phc_…"). Without it
-# nothing is sent. The server has it too, in apps/server/.dev.vars.
+# nothing is sent. The server has it too, in apps/server/.dev.vars. To see them without PostHog, set
+# POSTHOG_HOST to an address of your own that answers POST /batch/.
 POSTHOG_KEY=

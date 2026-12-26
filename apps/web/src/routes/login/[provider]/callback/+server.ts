@@ -58,16 +58,18 @@ async function finish(event: RequestEvent): Promise<never> {
 		// for a signed-in user. Apple's callback is a cross-site POST, so the SameSite=Lax session
 		// cookie isn't sent there; when it is sent, it has to be the same user.
 		if (locals.user && locals.user.id !== pending.link) error(400, 'You signed in as someone else meanwhile.');
-		const exists = await env.DB.prepare('SELECT 1 FROM users WHERE id = ?').bind(pending.link).first();
-		if (!exists) error(400, 'That account no longer exists.');
+		const owner = await env.DB.prepare('SELECT analytics_id AS analyticsId FROM users WHERE id = ?').bind(pending.link).first<{ analyticsId: string | null }>();
+		if (!owner) error(400, 'That account no longer exists.');
 		if ((await linkLogin(env.DB, pending.link, profile)) === 'taken') {
 			error(409, `That ${provider.label} login already belongs to another Brian account.`);
 		}
+		track(event, owner, 'login_linked', { provider: provider.id });
 		redirect(303, '/account');
 	}
 
 	const user = await signIn(env.DB, profile);
 	if (user.signedUp) track(event, user, 'signed_up', { provider: provider.id, invited: user.signedUp.invited });
+	else track(event, user, 'signed_in', { provider: provider.id });
 
 	cookies.set(SESSION_COOKIE, await createSession(env.DB, user.id), {
 		path: '/',

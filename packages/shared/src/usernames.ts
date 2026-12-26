@@ -39,10 +39,10 @@ export async function setUsername(
 	db: D1Database,
 	userId: string,
 	input: string
-): Promise<{ ok: true; username: string } | { ok: false; message: string }> {
+): Promise<{ ok: true; username: string } | { ok: false; message: string; reason?: 'taken' | 'not_allowed' }> {
 	const username = normalizeName(input);
 	const problem = usernameProblem(username);
-	if (problem) return { ok: false, message: problem };
+	if (problem) return { ok: false, message: problem, reason: 'not_allowed' };
 	try {
 		const result = await db
 			.prepare('UPDATE users SET username = ? WHERE id = ? AND username IS NULL')
@@ -50,7 +50,7 @@ export async function setUsername(
 			.run();
 		if (result.meta.changes === 0) return { ok: false, message: 'Your username is already set.' };
 	} catch (error) {
-		if (String(error).includes('UNIQUE')) return { ok: false, message: `"${username}" is taken.` };
+		if (String(error).includes('UNIQUE')) return { ok: false, message: `"${username}" is taken.`, reason: 'taken' };
 		throw error;
 	}
 	return { ok: true, username };

@@ -1,4 +1,4 @@
-import { agentRules, LEGACY_FOLDER, rootBrianRules, SUBBRIANS, SUBBRIANS_DIR, subbrianDir, type BrianSummary } from '@brian/shared';
+import { agentRules, failureOf, LEGACY_FOLDER, rootBrianRules, SUBBRIANS, SUBBRIANS_DIR, subbrianDir, type BrianSummary } from '@brian/shared';
 import { NO_USAGE, USAGE_COLUMNS, type Usage } from '../analytics';
 import { foldPath, normalizePath, normalizePrefix, VaultError } from '../vault/paths';
 import type { Author, FolderEntry, Listing, Page, SearchHit, SearchOptions, Vault } from '../vault/vault';
@@ -79,7 +79,7 @@ export class Brian {
 		const found = this.brians.find((b) => b.id === key) ?? (name.includes('/') ? undefined : this.mount(name));
 		if (found) return found;
 		const there = this.brians.map((b) => subbrianDir(b.mount)).join(', ');
-		throw new VaultError(`No subbrian "${ref}" in this Brian. ${there ? `There are: ${there}.` : 'There are none yet.'}`);
+		throw new VaultError(`No subbrian "${ref}" in this Brian. ${there ? `There are: ${there}.` : 'There are none yet.'}`, 'not_found');
 	}
 
 	/** The subbrian a path is in, or null for the personal brian. */
@@ -222,12 +222,12 @@ export class Brian {
 		const clashes = index.filter((_, i) => there[i] !== null && there[i] !== here[i]).map((e) => to + e.rel);
 		if (clashes.length) {
 			const shown = clashes.slice(0, 10).join(', ') + (clashes.length > 10 ? ` and ${clashes.length - 10} more` : '');
-			throw new VaultError(`Nothing was moved: these pages already exist with other content: ${shown}.`);
+			throw new VaultError(`Nothing was moved: these pages already exist with other content: ${shown}.`, 'exists');
 		}
 		const fresh = there.filter((d) => d === null).length;
 		const room = await target.vault.spaceLeft();
 		if (fresh > room) {
-			throw new VaultError(`Nothing was moved: ${to} has room for ${room.toLocaleString('en-US')} more pages, and this folder adds ${fresh.toLocaleString('en-US')}.`);
+			throw new VaultError(`Nothing was moved: ${to} has room for ${room.toLocaleString('en-US')} more pages, and this folder adds ${fresh.toLocaleString('en-US')}.`, 'full');
 		}
 
 		const copied: { path: string; etag: string }[] = [];
@@ -246,7 +246,8 @@ export class Brian {
 		} catch (error) {
 			throw new VaultError(
 				`Copied ${copied.length} of ${index.length} pages to ${to}, then stopped: ${(error as Error).message} ` +
-					`Nothing was removed from ${from}. Run the same move again to finish it.`
+					`Nothing was removed from ${from}. Run the same move again to finish it.`,
+				failureOf(error) ?? 'other'
 			);
 		}
 
@@ -256,14 +257,16 @@ export class Brian {
 		} catch (error) {
 			throw new VaultError(
 				`Copied all ${copied.length} pages to ${to}, but couldn't remove them from ${from}: ${(error as Error).message} ` +
-					`Run the same move again to finish it.`
+					`Run the same move again to finish it.`,
+				failureOf(error) ?? 'other'
 			);
 		}
 		if (kept.length) {
 			const shown = kept.map((p) => source.outer + p).join(', ');
 			throw new VaultError(
 				`Moved ${copied.length - kept.length} pages to ${to}. ${kept.length} changed while they were being copied, so they were left in ${from} ` +
-					`and their copies in ${to} are the earlier version: ${shown}.`
+					`and their copies in ${to} are the earlier version: ${shown}.`,
+				'changed'
 			);
 		}
 		return moved.map((path) => target.outer + path);
@@ -282,7 +285,7 @@ export class Brian {
 			await source.vault.delete(source.inner, this.by);
 		} catch (error) {
 			const shownFrom = source.outer + source.inner;
-			throw new VaultError(`Copied to ${target.outer + target.inner}, but couldn't remove ${shownFrom}: ${(error as Error).message}`);
+			throw new VaultError(`Copied to ${target.outer + target.inner}, but couldn't remove ${shownFrom}: ${(error as Error).message}`, failureOf(error) ?? 'other');
 		}
 		return this.shown(target, moved);
 	}
@@ -318,14 +321,15 @@ export class Brian {
 		if (target.brian?.role === 'viewer') {
 			throw new VaultError(
 				`${subbrianDir(target.brian.mount)} is read-only: you're a viewer of "${target.brian.name}". ` +
-					`To keep your own version of a page, write it under ${subbrianDir(this.username ?? '')} instead.`
+					`To keep your own version of a page, write it under ${subbrianDir(this.username ?? '')} instead.`,
+				'no_access'
 			);
 		}
 		return target;
 	}
 
 	private ready(): void {
-		if (!this.username) throw new VaultError(`Finish setting up first: pick a username at ${this.env.BASE_URL}/welcome.`);
+		if (!this.username) throw new VaultError(`Finish setting up first: pick a username at ${this.env.BASE_URL}/welcome.`, 'not_set_up');
 	}
 
 	private shown(target: Target, page: Page): Page {

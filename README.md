@@ -35,7 +35,7 @@ Before you start:
 ### Disclosures
 
 - **Account required.** Syncing needs a free Brian account at [mybrian.dev](https://mybrian.dev), signed in with Google, GitHub or Apple.
-- **Network use.** The plugin sends the markdown notes in your vault to Brian's servers at mybrian.dev (hosted on Cloudflare), and receives changes from them, to sync your notes with your Brian, your other devices and your agents. Notes in a shared brian's folder also reach that brian's members. It sends nothing else: no images, attachments, settings or other files, and no telemetry.
+- **Network use.** The plugin sends the markdown notes in your vault to Brian's servers at mybrian.dev (hosted on Cloudflare), and receives changes from them, to sync your notes with your Brian, your other devices and your agents. Notes in a shared brian's folder also reach that brian's members. With each request to sync, it also says which version of the plugin it is and whether it runs on a phone, tablet or computer. Brian counts those in its [usage statistics](https://mybrian.dev/privacy#statistics), together with what its servers see of syncing (such as which days, roughly how many changes and for how long). You can turn that off on your account page. The plugin sends nothing else: no images, attachments, settings or other files.
 - **Files.** It reads and writes markdown files in your vault only, never outside it. Deleted notes go to the trash you picked in Obsidian's settings.
 - **No payments or ads.**
 - **Open source.** All of Brian, the server included, is in this repository.
@@ -63,7 +63,8 @@ apps/
                 a Yjs document and history per page) and its sync WebSockets
     src/sync/   POST /mcp/sync (sync tickets) and GET /sync/socket
     src/account.ts  Account RPC the website calls over a service binding
-    src/analytics.ts  Usage events: the switch on /account, and deleting people from PostHog
+    src/analytics.ts  Usage events: crashes, the switch on /account, and deleting people from PostHog
+    src/daily.ts      The daily cron: old trash, and the size and milestones of each user's Brian
     migrations/ D1 schema (shared with web)
   obsidian/   The Obsidian plugin: sign-in, one sync engine per brian, vault events
 packages/
@@ -90,7 +91,14 @@ Users choose a username once, on `/welcome`, before an app can connect. Subbrian
 
 ### Usage events
 
-Brian sends events about how it's used to [PostHog](https://posthog.com) (EU cloud), from the server and the website's Worker, never from the browser or the plugin. `packages/shared/src/analytics.ts` is the only way out: it lists every event, its fields and the values they may have, and drops everything else. Note text, page names and paths, search words, subbrian names, usernames, emails, IP addresses and user IDs are never sent; tests check it. People are a random ID (`users.analytics_id`), and page views aren't tied to anyone. The switch on `/account` stops it all for a user; that and deleting an account put their random ID in `analytics_deletions`, which the daily cron works through. Without `POSTHOG_KEY` nothing is sent.
+Brian sends events about how it's used to [PostHog](https://posthog.com) (EU cloud), from the server and the website's Worker, never from the plugin. `packages/shared/src/analytics-events.ts` lists every event, its fields and the values they may have, and `analytics.ts` next to it is the only way out: it drops everything else. Note text, page names and paths, search words, subbrian names, usernames, emails, IP addresses, user IDs and error messages are never sent; tests check it. Amounts go as rough sizes. To add an event, add it to the list, and to the privacy page if it's a new kind of thing.
+
+- **Who.** People are a random ID (`users.analytics_id`). Page views, crashes and the other events in `ANONYMOUS` aren't tied to anyone. The switch on `/account` stops it all for a user; that and deleting an account put their random ID in `analytics_deletions`, which the daily cron works through. Without `POSTHOG_KEY` nothing is sent.
+- **Page views** are counted on the server. A click within the site only reaches it when the page has data to load, so every page has a `+page.server.ts`, and links don't load data when hovered (`app.html`). `isVisit` in `apps/web/src/lib/server/analytics.ts` tells a click from a page reloading its data after a form.
+- **Links we share** can end in `?from=reddit`: `CAMPAIGNS` has the values that are counted.
+- **Once a day**, `apps/server/src/daily.ts` sends the size of each user's Brian and the milestones they reached, from D1 alone: brians report their size there when they change.
+- **The plugin** sends its version and the kind of device in `X-Brian-Plugin` (`"0.2.5 phone"`). The server passes them on to the brian's Durable Object inside the sync ticket.
+- **Crashes** are sent as the kind of error, the part of Brian and the line in our built code. The message and stack are only in Cloudflare's logs and Issues.
 
 ### Local development
 

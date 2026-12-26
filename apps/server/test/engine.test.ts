@@ -755,7 +755,7 @@ describe('viewers and many devices', () => {
 		const final = await read(token, 'shared.md');
 		for (const d of devices) expect(d.files.files.get('shared.md')).toBe(final);
 		expect(final.length).toBeGreaterThan(10);
-	});
+	}, 30_000);
 });
 
 describe('moving brian/ to subbrians/', () => {

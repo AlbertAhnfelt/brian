@@ -3,7 +3,7 @@
 </svelte:head>
 
 <h1>Privacy</h1>
-<p class="updated">Last updated 24 December 2026</p>
+<p class="updated">Last updated 26 December 2026</p>
 
 <p>
 	Brian stores your notes so your AI agents can use them. That only works if you trust us with
@@ -37,33 +37,36 @@
 
 <h2>The Obsidian plugin</h2>
 <p>
-	The plugin syncs the markdown notes in your vault with your Brian, and nothing else: no images,
-	attachments or settings. It keeps its sign-in and a copy of the sync state on your device. Notes in a
+	The plugin syncs the markdown notes in your vault with your Brian: no images, attachments or settings.
+	It also says which version it is, and whether it runs on a phone, tablet or computer. It keeps its sign-in and a copy of the sync state on your device. Notes in a
 	subbrian's folder go to that subbrian, so its members see them.
 </p>
 
 <h2 id="statistics">Usage statistics</h2>
 <p>
 	We count how Brian is used, to see where people get stuck, what breaks and what is worth building. The
-	counting happens on our servers. It puts no cookies or tracking scripts in your browser, and the Obsidian
-	plugin does no tracking of its own.
+	counting described here happens on our servers. It puts no cookies or tracking scripts in your browser, and
+	the Obsidian plugin does no tracking of its own. Amounts are sent as rough sizes, such as "100-499 pages".
 </p>
 <p><strong>What we count:</strong></p>
 <ul>
-	<li><strong>Signing up:</strong> sign-ins started and failed and with which login provider, accounts created and whether an invitation was waiting, usernames chosen (not which one), and setup steps marked as done.</li>
-	<li><strong>Connecting:</strong> which kind of app was approved, denied or disconnected ("Claude", "ChatGPT", "Obsidian", …), and after how many days.</li>
-	<li><strong>Using it:</strong> which tools your agents call, whether they worked and how long they took, session logs written or reminded about, your first page saved by an agent and how long after signing up, which days Obsidian synced, and which kinds of changes are undone.</li>
-	<li><strong>Sharing:</strong> subbrians created, joined and deleted, invitations sent and answered, and friends added. Also whether a subbrian is public, whether an invitation went to a username or an email address, and the role it gives. Not which subbrians, or who.</li>
-	<li><strong>Trouble and leaving:</strong> limits reached, exports, and accounts deleted and how old they were.</li>
-	<li><strong>Page views:</strong> which kind of page was opened (for example "a page in a subbrian"), and which website linked to it. These are never tied to you, signed in or not.</li>
+	<li><strong>Signing in:</strong> accounts created and whether an invitation was waiting, signing in and out, failed attempts, login providers added, usernames chosen or refused (not which ones), and setup steps marked as done.</li>
+	<li><strong>Connecting:</strong> which kind of app was approved, denied or disconnected ("Claude", "ChatGPT", "Obsidian", …), after how many days, and why connecting failed.</li>
+	<li><strong>Your agents:</strong> which tools they call, how long that takes and why it failed, how many words a search had and how much it found, whether a page was created or changed, its length and whether it's in your own notes, your agents' folder or a subbrian, when they start new work, and whether they write session logs, keep <code>BRIAN.md</code> up to date and use Brian as their memory.</li>
+	<li><strong>Obsidian:</strong> which days it synced and how many changes were made, how long it was connected and on how many devices, why syncing was refused, the plugin's version, and whether it's a phone, tablet or computer.</li>
+	<li><strong>Sharing:</strong> what is done with subbrians, members, invitations and friends: for example that a subbrian was created, renamed or made public, or that someone was invited by email as a viewer. Also that a member changed a page in someone else's subbrian. Not which subbrians, or who.</li>
+	<li><strong>How much you have:</strong> once a day, how many pages, megabytes, subbrians, friends and connected apps, and the first time you reach a milestone such as 100 pages.</li>
+	<li><strong>The website:</strong> whether a search found anything, exports, limits reached, changes undone, and whether agents may manage subbrians.</li>
+	<li><strong>Page views:</strong> which kind of page was opened (for example "a page in a subbrian"), which website or link of ours led to it, the country, the browser, and whether it's a phone, tablet or computer.</li>
+	<li><strong>Trouble:</strong> error pages, slow requests and crashes: which part of Brian, what kind of error and where in our code. Not what the error says.</li>
 </ul>
 <p>
 	<strong>What is never included:</strong> what your notes say, their names or folders, what you search for, the
 	names of your subbrians, your username, name, email address or IP address, and what your agents send or get back.
 </p>
 <p>
-	Apart from page views, sign-ins and account deletions, the counts are kept under a random ID made only for this.
-	It isn't your username or your account's ID, and only Brian's own database knows whose it is.
+	Page views, trouble, failed attempts to sign in or connect, and account deletions are never tied to you, signed in
+	or not. The rest is kept under a random ID made only for this. It isn't your username or your account's ID, and only Brian's own database knows whose it is.
 </p>
 <p>
 	<strong>PostHog</strong> stores and shows us these statistics. It is an American company, and it stores them in the

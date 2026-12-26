@@ -29,5 +29,11 @@ export const LEGACY_FOLDER = 'brian';
  */
 export const LAYOUT_HEADER = 'X-Brian-Layout';
 
+/**
+ * Sent by Obsidian plugins from 0.2.5 on, for usage events: the plugin's version and the kind of
+ * device, "0.2.5 phone". Nothing depends on it, so a server or plugin without it works the same.
+ */
+export const PLUGIN_HEADER = 'X-Brian-Plugin';
+
 /** "subbrians/<name>/": where a subbrian, or the agents' own folder, sits in a Brian. */
 export const subbrianDir = (name: string): string => `${SUBBRIANS_DIR}${name}/`;

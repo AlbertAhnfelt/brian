@@ -1,15 +1,15 @@
-import { capture, firstThisMinute, newAnalyticsId, POSTHOG_HOST, type EventFields, type EventName, type Who } from '@brian/shared';
+import { capture, crashOf, firstThisMinute, newAnalyticsId, POSTHOG_HOST, type EventFields, type EventName, type Part, type UsageEvent, type Who } from '@brian/shared';
 import { waitUntil } from 'cloudflare:workers';
 import { log, reason } from './log';
 
 /**
- * The server's side of usage events (packages/shared/src/analytics.ts has the events themselves):
- * sending them after the response, the ones that happen once, the switch on /account, and deleting
- * people from PostHog.
+ * The server's side of usage events (packages/shared/src/analytics-events.ts has the events
+ * themselves): sending them after the response, the ones that happen once, crashes and slow
+ * requests, the switch on /account, and deleting people from PostHog. The daily ones are in daily.ts.
  */
 
 /** The settings this code needs: callers pass the Worker's env. */
-type Config = Pick<Env, 'DB' | 'BASE_URL' | 'POSTHOG_KEY' | 'POSTHOG_HOST'>;
+export type Config = Pick<Env, 'DB' | 'BASE_URL' | 'POSTHOG_KEY' | 'POSTHOG_HOST'>;
 
 /** Sends an event about `who`, without anyone waiting for it. */
 export function track<E extends EventName>(env: Config, who: Who, event: E, fields: EventFields<E>): void {
@@ -39,9 +39,12 @@ export async function usageOf(db: D1Database, userId: string): Promise<Usage> {
 	return (await db.prepare(`SELECT ${USAGE_COLUMNS} FROM users WHERE id = ?`).bind(userId).first<Usage>()) ?? NO_USAGE;
 }
 
-/** Runs work for usage events after the response. A failure is only logged. */
+/** Work for usage events that never rejects: a failure is only logged. */
+export const quietly = (work: () => Promise<void>): Promise<void> => work().catch((error) => log('warn', 'analytics.failed', { reason: reason(error) }));
+
+/** Runs work for usage events after the response. */
 export function later(work: () => Promise<void>): void {
-	waitUntil(work().catch((error) => log('warn', 'analytics.failed', { reason: reason(error) })));
+	waitUntil(quietly(work));
 }
 
 /** Sends an event when only the user's ID is at hand: looks the rest up, after the response. */
@@ -56,6 +59,41 @@ export function limitHit(env: Config, limit: EventFields<'limit_hit'>['limit'], 
 	later(async () => capture(env, env.BASE_URL, await who(), 'limit_hit', { app, limit }));
 }
 
+/** An app couldn't connect, or lost its connection: sent once a minute per app (`key`) and reason. `who` is as for `crashed`. */
+export function connectionFailed(env: Config, reason: EventFields<'app_connection_failed'>['reason'], who: () => Promise<Who>, key = ''): void {
+	if (!env.POSTHOG_KEY || !firstThisMinute(`connect ${reason} ${key}`)) return;
+	later(async () => capture(env, env.BASE_URL, await who(), 'app_connection_failed', { app: undefined, reason }));
+}
+
+/** Errors already sent, so one that passes through several places counts once. */
+const told = new WeakSet<object>();
+
+/**
+ * Something broke that shouldn't have. Sends what kind of error and where, never what it says, once
+ * a minute per place. `who` is only there to leave out those who turned usage events off. Callers
+ * still throw or log the error itself, which is how it gets to Cloudflare's Issues.
+ */
+export function crashed(env: Config, part: Part, error: unknown, app: string | undefined, who: () => Promise<Who>, run = later): void {
+	if (!env.POSTHOG_KEY) return;
+	if (error instanceof Error) {
+		if (told.has(error)) return;
+		told.add(error);
+	}
+	const crash = crashOf(error);
+	if (!firstThisMinute(`crash ${part} ${crash.type} ${crash.at?.file}:${crash.at?.line}`)) return;
+	run(async () => capture(env, env.BASE_URL, await who(), '$exception', { app, part, $exception_list: { error, part } }));
+}
+
+/** Requests that take this long are worth a look. */
+export const SLOW_MS = 2000;
+
+/** Sends that a request was slow, if it was. `who` is as for `crashed`. */
+export function timed(env: Config, part: Part, started: number, app: string | undefined, who: () => Promise<Who>): void {
+	const milliseconds = Date.now() - started;
+	if (!env.POSTHOG_KEY || milliseconds < SLOW_MS) return;
+	later(async () => capture(env, env.BASE_URL, await who(), 'slow_request', { app, part, milliseconds }));
+}
+
 const HOUR = 3600;
 export const hoursSince = (seconds: number) => (Date.now() / 1000 - seconds) / HOUR;
 export const daysSince = (seconds: number) => hoursSince(seconds) / 24;
@@ -65,30 +103,10 @@ export const daysSince = (seconds: number) => hoursSince(seconds) / 24;
  * calls at once send it once. Users are marked whether or not events are sent about them, so that
  * nothing counts as a first later on, when they turn events on.
  */
-export function agentSavedPage(env: Config, userId: string, usage: Usage, app: string): void {
-	if (usage.agentPageSaved) return;
-	later(async () => {
-		const marked = await env.DB.prepare('UPDATE users SET agent_page_saved = 1 WHERE id = ? AND agent_page_saved = 0').bind(userId).run();
-		if (marked.meta.changes) await capture(env, env.BASE_URL, usage, 'first_agent_page_saved', { app, hours_since_sign_up: hoursSince(usage.createdAt) });
-	});
-}
-
-/** The Obsidian plugin asked to sync: an event the first time, and one a day. Marked as above. */
-export function obsidianSynced(env: Config, userId: string, usage: Usage): void {
-	const app = 'Obsidian';
-	if (!usage.obsidianSynced) {
-		later(async () => {
-			const marked = await env.DB.prepare('UPDATE users SET obsidian_synced = 1 WHERE id = ? AND obsidian_synced = 0').bind(userId).run();
-			if (marked.meta.changes) await capture(env, env.BASE_URL, usage, 'first_obsidian_sync', { app });
-		});
-	}
-	const today = new Date().toISOString().slice(0, 10);
-	// The day is only kept for the event, so not for users who turned events off.
-	if (!env.POSTHOG_KEY || !usage.analyticsId || usage.obsidianActiveOn === today) return;
-	later(async () => {
-		const marked = await env.DB.prepare('UPDATE users SET obsidian_active_on = ?1 WHERE id = ?2 AND obsidian_active_on IS NOT ?1').bind(today, userId).run();
-		if (marked.meta.changes) await capture(env, env.BASE_URL, usage, 'obsidian_active', { app });
-	});
+export async function agentSavedPage(env: Config, userId: string, usage: Usage, app: string): Promise<UsageEvent[]> {
+	if (usage.agentPageSaved) return [];
+	const marked = await env.DB.prepare('UPDATE users SET agent_page_saved = 1 WHERE id = ? AND agent_page_saved = 0').bind(userId).run();
+	return marked.meta.changes ? [['first_agent_page_saved', { app, hours_since_sign_up: hoursSince(usage.createdAt) }]] : [];
 }
 
 /** Whether usage events are sent about this user (the switch on /account). */

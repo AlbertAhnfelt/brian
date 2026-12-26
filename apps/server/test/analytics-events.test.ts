@@ -1,43 +1,14 @@
-import { firstThisMinute, TOOLS, type BrianSummary, type Outcome } from '@brian/shared';
+import { firstThisMinute, TOOLS, type BrianSummary } from '@brian/shared';
 import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { crashed, timed, usageOf } from '../src/analytics';
 import { NUDGE } from '../src/mcp/capture';
 import { authorizeUrl, call, connect, consentHandle, registerClient, signedInUser, tool } from './helpers';
 import { fakePostHog } from './posthog';
+import { arrived, common, person, settled, sync, value } from './usage';
 
 const account = exports.Account;
 let seq = 0;
-
-/** A signed-in user with an app connected, before PostHog is configured, so that only the test's own events show up. */
-async function person(name: string, app = 'Claude') {
-	const username = `${name}${++seq}`;
-	const email = `${username}@example.com`;
-	const { user, jar } = await signedInUser(email, username);
-	return { user, jar, token: await connect(jar, app), username, email };
-}
-
-function value<T>(outcome: Outcome<T>): T {
-	if (!outcome.ok) throw new Error(outcome.message);
-	return outcome.value;
-}
-
-/** Events are sent after the response: waits for one, then returns all of that kind. */
-type PostHog = ReturnType<typeof fakePostHog>;
-async function arrived(posthog: PostHog, name: string, count = 1): Promise<any[]> {
-	await vi.waitFor(() => expect(posthog.events(name).length).toBeGreaterThanOrEqual(count), { timeout: 3000 });
-	return posthog.events(name);
-}
-
-/** Waits until everything already on its way has arrived, by sending something after it. */
-async function settled(posthog: PostHog) {
-	const other = await person('last');
-	await tool(other.token, 'whoami');
-	await vi.waitFor(() => expect(posthog.events('$mcp_tool_call').some((e) => e.distinct_id === other.user.analyticsId)).toBe(true), { timeout: 3000 });
-	return posthog.sent.filter((s) => !s.raw.includes(other.user.analyticsId!));
-}
-
-const sync = (token: string) => call('/mcp/sync', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Brian-Layout': 'subbrians' } });
-const common = { environment: 'local', $geoip_disable: true };
 
 describe('tool calls', () => {
 	it('knows every tool the server has', async () => {
@@ -180,7 +151,7 @@ describe('what is only sent once', () => {
 		await Promise.all([sync(ann.token), sync(ann.token), sync(ann.token)]);
 		await sync(ann.token);
 		await settled(posthog);
-		expect(posthog.events('first_obsidian_sync').map((e) => e.properties)).toEqual([{ ...common, app: 'Obsidian' }]);
+		expect(posthog.events('first_obsidian_sync').map((e) => e.properties)).toEqual([{ ...common, app: 'Obsidian', plugin_version: '0.2.4 or older' }]);
 		expect(posthog.events('obsidian_active')).toHaveLength(1);
 
 		// The next day it counts again, and it's no longer the first sync.
@@ -304,6 +275,26 @@ describe('leaving and trouble', () => {
 		Object.assign(env, { MCP_LIMITER: limiter });
 		await settled(posthog);
 		expect(posthog.events('limit_hit').map((e) => [e.distinct_id, e.properties])).toEqual([[ann.user.analyticsId, { ...common, app: 'Claude', limit: 'mcp' }]]);
+	});
+
+	it('sends a crash and a slow request without a person, once, and not for someone who turned events off', async () => {
+		const [ann, off] = [await person('ann'), await person('off')];
+		await account.setAnalytics(off.user.id, false);
+		const posthog = fakePostHog();
+		const error = new RangeError('salary.md');
+		const who = (user: { id: string }) => () => usageOf(env.DB, user.id);
+		crashed(env, 'token', error, 'Claude', who(off.user));
+		timed(env, 'token', Date.now() - 6000, 'Claude', who(off.user));
+		crashed(env, 'authorize', error, 'Claude', who(ann.user)); // Told already, further in.
+		expect(await settled(posthog)).toEqual([]);
+		crashed(env, 'authorize', new RangeError('salary.md'), 'Claude', who(ann.user));
+		timed(env, 'authorize', Date.now() - 6000, 'Claude', who(ann.user));
+		timed(env, 'authorize', Date.now() - 1000, 'Claude', who(ann.user));
+		await settled(posthog);
+		expect(posthog.events('slow_request').map((e) => e.properties)).toEqual([{ ...common, app: 'Claude', part: 'authorize', milliseconds: '5000-9999', $process_person_profile: false }]);
+		expect(posthog.events('$exception').map((e) => [e.properties.part, e.properties.$exception_list[0].type])).toEqual([['authorize', 'RangeError']]);
+		expect(JSON.stringify(posthog.sent)).not.toContain('salary');
+		expect(JSON.stringify([...posthog.events('slow_request'), ...posthog.events('$exception')])).not.toContain(ann.user.analyticsId);
 	});
 
 	it('remembers for a minute what it already told', () => {

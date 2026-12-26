@@ -2,10 +2,12 @@ import { fail, redirect } from '@sveltejs/kit';
 import { SESSION_COOKIE } from '@brian/shared';
 import { env } from 'cloudflare:workers';
 import { account } from '#lib/server/account.ts';
+import { isVisit, track } from '#lib/server/analytics.ts';
 import { enabledProviders } from '#lib/server/auth/index.ts';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals, url }) => {
+export const load: PageServerLoad = async (event) => {
+	const { locals, url } = event;
 	if (!locals.user) redirect(303, '/login?next=/account');
 	// ?q= searches for a friend: an exact username or email address.
 	const query = (url.searchParams.get('q') ?? '').trim();
@@ -19,6 +21,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		account().agentsManageBrians(locals.user.id),
 		account().analytics(locals.user.id)
 	]);
+	if (query && isVisit(event)) track(event, locals.user, 'friend_searched', { found: found !== null });
 	const linked = new Set(logins.results.map((l) => l.provider));
 	const addable = enabledProviders(env)
 		.filter((p) => !linked.has(p.id))
@@ -56,9 +59,11 @@ export const actions: Actions = {
 		await account().disconnect(locals.user.id, grantId);
 	},
 
-	signOutEverywhere: async ({ locals, cookies }) => {
+	signOutEverywhere: async (event) => {
+		const { locals, cookies } = event;
 		if (!locals.user) redirect(303, '/login');
 		await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(locals.user.id).run();
+		track(event, locals.user, 'signed_out_everywhere', {});
 		cookies.delete(SESSION_COOKIE, { path: '/', secure: true });
 		redirect(303, '/');
 	},
