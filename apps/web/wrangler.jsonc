@@ -12,6 +12,8 @@
 	},
 	// Query strings carry login codes, so they stay out of the logs. Issues groups errors, for email alerts.
 	"observability": { "enabled": true, "redact_query_string": true, "issues": { "enabled": true } },
+	// So that Issues shows lines of our files, not of the built one.
+	"upload_source_maps": true,
 	"workers_dev": false,
 	"preview_urls": false,
 
