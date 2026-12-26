@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import { page } from '$app/state';
+	import Recording from '#lib/components/Recording.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
@@ -8,7 +9,11 @@
 	const README = 'https://github.com/AlbertAhnfelt/brian#readme';
 	const GITHUB = 'https://github.com/AlbertAhnfelt/brian';
 
-	/** The front page is a full-window scene of its own: no plate, no footer. */
+	let recording = $state<Recording>();
+	let asking = $state(false);
+	let recordingLink = $state<HTMLElement>();
+
+	/** The front page is a full-window scene of its own: no plate, and no footer but the recording choice. */
 	const landing = $derived(page.route.id === '/');
 	const path = $derived(page.url.pathname);
 	const at = (...prefixes: string[]) => prefixes.some((p) => path === p || path.startsWith(`${p}/`)) || undefined;
@@ -66,17 +71,27 @@
 		{@render children()}
 	</main>
 
-	{#if !landing}
-		<footer>
-			<a class="chip" href="/about">About</a>
-			<a class="chip" href="/privacy">Privacy</a>
-			<a class="chip" href="/terms">Terms</a>
+	{#if data.recording}
+		<Recording bind:this={recording} bind:open={asking} {landing} changeLink={recordingLink} />
+	{/if}
+
+	{#if !landing || data.recording}
+		<footer class:asking>
+			{#if !landing}
+				<a class="chip" href="/about">About</a>
+				<a class="chip" href="/privacy">Privacy</a>
+				<a class="chip" href="/terms">Terms</a>
+			{/if}
+			{#if data.recording}
+				<button class="chip" bind:this={recordingLink} onclick={() => recording?.ask()}>Recording choice</button>
+			{/if}
 		</footer>
 	{/if}
 </div>
 
 <style>
 	.site {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		min-height: 100vh;
@@ -239,6 +254,20 @@
 
 	footer .chip:hover {
 		color: var(--ink);
+	}
+
+	/* On the front page it lies on the strip where the pup walks, and so does the question. */
+	.landing footer {
+		position: absolute;
+		bottom: 0;
+		left: 0;
+		z-index: 1;
+		width: auto;
+		padding: 0 0 16px 16px;
+	}
+
+	.landing .asking {
+		visibility: hidden;
 	}
 
 	/* Phones and narrow windows: the app's pages get their own row under the logo, and scroll sideways. */

@@ -105,6 +105,7 @@ export const ENDPOINTS = [
 	'/login/[provider]',
 	'/login/[provider]/callback',
 	'/logout',
+	'/signed-in',
 	'/start/step'
 ] as const;
 
