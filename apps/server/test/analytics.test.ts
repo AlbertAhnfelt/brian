@@ -186,7 +186,7 @@ describe('who it is about', () => {
 	it('never ties page views, sign-ins or a deleted account to a person, even when one is passed', () => {
 		const who = someone();
 		expect([...ANONYMOUS].sort()).toEqual(
-			['$exception', 'account_deleted', 'app_connection_failed', 'daily_run', 'error_page_shown', 'page_viewed', 'public_subbrian_read', 'sign_in_failed', 'sign_in_started', 'slow_request'].sort()
+			['$exception', 'account_deleted', 'app_connection_failed', 'daily_run', 'error_page_shown', 'page_viewed', 'public_subbrian_read', 'setup_button_clicked', 'sign_in_failed', 'sign_in_started', 'slow_request'].sort()
 		);
 		for (const event of ANONYMOUS) {
 			const [one, two] = [1, 2].map(() => build(who, event, { app: 'website' })!);

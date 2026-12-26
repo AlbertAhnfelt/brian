@@ -1,12 +1,13 @@
 <script lang="ts">
 	/** A line of text to copy: a URL, a command, or a prompt to paste into an agent. */
-	let { text, label = 'copy', block = false }: { text: string; label?: string; block?: boolean } = $props();
+	let { text, label = 'copy', block = false, oncopied }: { text: string; label?: string; block?: boolean; oncopied?: () => void } = $props();
 
 	let copied = $state(false);
 
 	async function copy() {
 		await navigator.clipboard.writeText(text);
 		copied = true;
+		oncopied?.();
 		setTimeout(() => (copied = false), 1500);
 	}
 </script>

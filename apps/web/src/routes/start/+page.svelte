@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { tick as settled } from 'svelte';
 	import { page } from '$app/state';
-	import type { SetupStep as StepId } from '@brian/shared';
+	import type { SetupButton, SetupStep as StepId } from '@brian/shared';
 	import Copy from '#lib/components/Copy.svelte';
+	import { readAnswer } from '#lib/recording/answer.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -31,6 +32,12 @@
 		document.getElementById(next ?? 'all-set')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 	}
 
+	/** Counts what was pressed, never the text that was copied, if this visitor said yes to being counted. */
+	function pressed(button: SetupButton) {
+		if (!page.data.recording || readAnswer() !== 'yes') return;
+		fetch('/start/click', { method: 'POST', body: new URLSearchParams({ button }) }).catch(() => {});
+	}
+
 	const done = $derived<Record<StepId, boolean>>({
 		obsidian: data.obsidian || !!ticked.obsidian,
 		agents: data.apps.length > 0 || !!ticked.agents,
@@ -57,6 +64,11 @@
 		{ id: 'chatgpt', label: 'ChatGPT' },
 		{ id: 'other', label: 'Other apps' }
 	];
+
+	function pickApp(id: App) {
+		app = id;
+		pressed(`tab_${id}`);
+	}
 
 	const folder = $derived(`subbrians/${data.username}/`);
 	const tryPrompt = $derived(
@@ -146,7 +158,7 @@
 						</li>
 						<li>
 							Open BRAT's settings, choose <b>Add beta plugin</b>, and paste this repository:
-							<Copy text="AlbertAhnfelt/brian" />
+							<Copy text="AlbertAhnfelt/brian" oncopied={() => pressed('copy_plugin')} />
 						</li>
 						<li>Back in <b>Community plugins</b>, turn on <b>Brian</b>.</li>
 						<li>
@@ -183,10 +195,10 @@
 						Agents reach your Brian as an MCP server: a link you add once to each app. Brian asks you to allow each app the first
 						time, and you can disconnect any of them on your <a href="/account">account page</a>.
 					</p>
-					<Copy text={data.mcpUrl} />
+					<Copy text={data.mcpUrl} oncopied={() => pressed('copy_address')} />
 					<div class="tabs" role="tablist" aria-label="AI app">
 						{#each apps as a (a.id)}
-							<button role="tab" aria-selected={app === a.id} class:selected={app === a.id} onclick={() => (app = a.id)}>{a.label}</button>
+							<button role="tab" aria-selected={app === a.id} class:selected={app === a.id} onclick={() => pickApp(a.id)}>{a.label}</button>
 						{/each}
 					</div>
 					<div class="tab" role="tabpanel">
@@ -199,7 +211,7 @@
 							</ol>
 						{:else if app === 'code'}
 							<p>Add Brian once, for every project:</p>
-							<Copy text={`claude mcp add --transport http --scope user brian ${data.mcpUrl}`} />
+							<Copy text={`claude mcp add --transport http --scope user brian ${data.mcpUrl}`} oncopied={() => pressed('copy_command')} />
 							<p>Then run <code>/mcp</code> inside Claude Code, choose <b>brian</b>, and sign in.</p>
 						{:else if app === 'chatgpt'}
 							<ol class="howto">
@@ -241,7 +253,7 @@
 				</summary>
 				<div class="body">
 					<p>Ask any connected agent:</p>
-					<Copy text={tryPrompt} block />
+					<Copy text={tryPrompt} block oncopied={() => pressed('copy_try_prompt')} />
 					<p>
 						Within seconds the note appears in Obsidian, in <code>{folder}</code>. Edit it there, and the agent sees your change next
 						time. That's all of Brian: one set of notes, kept in sync between you and every agent.
@@ -274,7 +286,7 @@
 					</p>
 					<h3>The quick way: ask what your apps remember</h3>
 					<p>In ChatGPT or Claude, with Brian connected, ask:</p>
-					<Copy text={memoryPrompt} block />
+					<Copy text={memoryPrompt} block oncopied={() => pressed('copy_memory_prompt')} />
 					<h3>The thorough way: import your ChatGPT history</h3>
 					<ol class="howto">
 						<li>In ChatGPT, open <b>Settings → Data controls → Export data</b> and confirm.</li>
@@ -284,7 +296,7 @@
 							connected, and ask:
 						</li>
 					</ol>
-					<Copy text={exportPrompt.replace('<username>', data.username)} block />
+					<Copy text={exportPrompt.replace('<username>', data.username)} block oncopied={() => pressed('copy_export_prompt')} />
 					<p class="small">
 						Read through what it wrote in Obsidian afterwards, and delete anything you'd rather your agents didn't know. A big history
 						can take the agent a while.
