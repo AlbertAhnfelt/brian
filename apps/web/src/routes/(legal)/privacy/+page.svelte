@@ -93,7 +93,7 @@
 	<li><strong>Clicks in the setup guide</strong> once you're signed in: which app's steps you open and which texts you copy, not what they say. These are counted on our servers, and not tied to you.</li>
 </ul>
 <p>
-	<strong>Who gets it:</strong> <strong>PostHog</strong>, which keeps it for us in the EU. Your browser sends the film and
+	<strong>Who gets it:</strong> <strong>PostHog</strong>, which keeps it for us in the EU: the film for 30 days, the counts for a year. Your browser sends the film and
 	the counts to PostHog directly, so PostHog sees your IP address, as any website you visit does. We never link them to your account,
 	and they don't include your email address, your username or the website you came from.
 </p>
@@ -115,7 +115,11 @@
 
 <h2>Who else is involved</h2>
 <ul>
-	<li><strong>Cloudflare</strong> hosts Brian and stores its data.</li>
+	<li>
+		<strong>Cloudflare</strong> hosts Brian and stores its data. For visitors outside the EU, it also adds a small script to
+		our pages that measures how fast they load. It sends the address of the page and of the one before it,
+		and stores nothing in your browser.
+	</li>
 	<li><strong>PostHog</strong> stores our <a href="#statistics">usage statistics</a>, and <a href="#recording">recorded visits</a> if you said yes, in the EU.</li>
 	<li><strong>Google, GitHub and Apple</strong> handle signing in. They tell us your email and name, and nothing about your notes.</li>
 	<li>
