@@ -47,6 +47,7 @@
 	We count how Brian is used, to see where people get stuck, what breaks and what is worth building. The
 	counting described here happens on our servers. It puts no cookies or tracking scripts in your browser, and
 	the Obsidian plugin does no tracking of its own. Amounts are sent as rough sizes, such as "100-499 pages".
+	<a href="#recording">Recording visits</a> is something else, and only happens if you say yes to it.
 </p>
 <p><strong>What we count:</strong></p>
 <ul>
@@ -79,6 +80,32 @@
 	When you're signed out we can't tell that it's you, so a visit to the site is still counted, without an ID.
 </p>
 
+<h2 id="recording">Recording visits, if you say yes</h2>
+<p>
+	On our public pages we ask whether we may record how you use them. Until you say yes, nothing is recorded,
+	and nothing for it is loaded, stored on your device or sent. No answer counts as no, Brian works the same either way,
+	and we don't ask browsers that send Global Privacy Control.
+</p>
+<p><strong>What a yes turns on:</strong></p>
+<ul>
+	<li><strong>A film of your visit</strong> to the front page, the About page and the sign-in page: the page as you see it, and how you move, click and scroll. Anything you type is replaced by asterisks in your browser, before it's sent. It stops when you go to any other page, and we never film anyone who is signed in.</li>
+	<li><strong>Counts</strong> on those pages, this one and the terms: which of our buttons and links you click, how far you scroll, how fast the page loads, and errors in our code (what kind and where in the code).</li>
+	<li><strong>Clicks in the setup guide</strong> once you're signed in: which app's steps you open and which texts you copy, not what they say. These are counted on our servers, and not tied to you.</li>
+</ul>
+<p>
+	<strong>Who gets it:</strong> <strong>PostHog</strong>, which keeps it for us in the EU. Your browser sends the film and
+	the counts to PostHog directly, so PostHog sees your IP address, as any website you visit does. We never link them to your account,
+	and they don't include your email address, your username or the website you came from.
+</p>
+<p>
+	<strong>What is stored on your device:</strong> your answer and its date, yes or no, so that we ask again only
+	after a year. After a yes also two random IDs that keep one visit together. They are gone when you close the tab or say no.
+</p>
+<p>
+	<strong>Changing your mind:</strong> press "Recording choice" at the bottom of any page. A no stops everything
+	at once. We rely on your consent for this, so it's yours to take back at any time.
+</p>
+
 <h2>What we don't do</h2>
 <ul>
 	<li>We don't sell your data or show you ads.</li>
@@ -89,7 +116,7 @@
 <h2>Who else is involved</h2>
 <ul>
 	<li><strong>Cloudflare</strong> hosts Brian and stores its data.</li>
-	<li><strong>PostHog</strong> stores our <a href="#statistics">usage statistics</a>, in the EU.</li>
+	<li><strong>PostHog</strong> stores our <a href="#statistics">usage statistics</a>, and <a href="#recording">recorded visits</a> if you said yes, in the EU.</li>
 	<li><strong>Google, GitHub and Apple</strong> handle signing in. They tell us your email and name, and nothing about your notes.</li>
 	<li>
 		<strong>The apps you connect</strong>, such as Claude or ChatGPT, can read and write your Brian once you
