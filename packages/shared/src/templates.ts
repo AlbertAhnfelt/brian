@@ -41,9 +41,20 @@ function connectedAppLines(brianMd: string): string[] {
 
 /** True once `subbrians/BRIAN.md` records `app`'s answer to the first-run question ("- Claude: …"). */
 export function appRecorded(brianMd: string | null, app: string): boolean {
-	if (!brianMd) return false;
+	return appLine(brianMd, app) !== undefined;
+}
+
+/** True if the user said no when `app` offered to use Brian as their memory (see `setupNote`). */
+export function appDeclined(brianMd: string | null, app: string): boolean {
+	return /\bsaid no\b/.test(appLine(brianMd, app) ?? '');
+}
+
+/** The line about `app` in subbrians/BRIAN.md's connected apps, lowercase and without formatting. */
+function appLine(brianMd: string | null, app: string): string | undefined {
 	const name = app.trim().toLowerCase();
-	return connectedAppLines(brianMd).some((line) => line.replace(/[*`_]/g, '').trim().toLowerCase().startsWith(`- ${name}:`));
+	return connectedAppLines(brianMd ?? '')
+		.map((line) => line.replace(/[*`_]/g, '').trim().toLowerCase())
+		.find((line) => line.startsWith(`- ${name}:`));
 }
 
 /**

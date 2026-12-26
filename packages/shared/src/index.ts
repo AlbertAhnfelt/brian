@@ -1,6 +1,9 @@
 export * from './activity';
 export * from './access';
 export * from './analytics';
+export { crashOf, type Crash } from './analytics-crash';
+export { ANONYMOUS, BROWSERS, CAMPAIGNS, DEVICES, ENDPOINTS, EVENTS, failureOf, FAILURES, MILESTONES, ROUTES, SERVER_PARTS, SETUP_STEPS, TOOLS } from './analytics-events';
+export type { Browser, Device, EventFields, EventName, Failure, Milestone, Part, Route, SetupStep, Tool, UsageEvent } from './analytics-events';
 export * from './brians';
 export * from './account';
 export * from './crypto';
