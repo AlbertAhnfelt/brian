@@ -3,11 +3,15 @@
 </svelte:head>
 
 <h1>Privacy</h1>
-<p class="updated">Last updated 26 December 2026</p>
+<p class="updated">Last updated 28 December 2026</p>
 
 <p>
 	Brian stores your notes so your AI agents can use them. That only works if you trust us with
 	them, so here is plainly what we keep, why, and who else touches it.
+</p>
+<p>
+	Brian is run by Albert Ahnfelt, who is responsible for the personal data described here ("we" on this page).
+	Write to <a href="mailto:privacy@mybrian.dev">privacy@mybrian.dev</a>.
 </p>
 
 <h2>What we store</h2>
